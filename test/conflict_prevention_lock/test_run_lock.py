@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import fakeredis
 import luigi
+import luigi.configuration
 import pytest
 from redis.lock import Lock
 
@@ -57,34 +58,11 @@ class TestRedisRunLockOptions:
         with patch('redis.Redis', side_effect=_make_client):
             yield recorded
 
-    @pytest.fixture
-    def gokart_lock_url(self) -> Iterator[Any]:
-        import luigi.configuration
-
-        config = luigi.configuration.get_config()
-        existed = config.has_section('gokart_lock')
-        if not existed:
-            config.add_section('gokart_lock')
-        previous = dict(config.items('gokart_lock'))
-        # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
-
-        def _set(url: str) -> None:
-            config.set('gokart_lock', 'url', url)
-
-        yield _set
-        # restore, so that a section from the developer's luigi.cfg survives the test
-        if existed:
-            for name in dict(config.items('gokart_lock')):
-                if name not in previous:
-                    config.remove_option('gokart_lock', name)
-            for name, value in previous.items():
-                config.set('gokart_lock', name, value)
-        else:
-            config.remove_section('gokart_lock')
-
-    def test_db_tls_and_password_from_the_url_reach_redis(self, recorded_kwargs: list[dict[str, Any]], gokart_lock_url: Any, monkeypatch: pytest.MonkeyPatch):
+    def test_db_tls_and_password_from_the_url_reach_redis(
+        self, recorded_kwargs: list[dict[str, Any]], lock_config: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setenv('GOKART_REDIS_PASSWORD', 'secret-value')
-        gokart_lock_url('rediss://lock-host:6380/4')
+        lock_config(url='rediss://lock-host:6380/4')
         make_run_lock(_LockedTask(should_lock_run=True))
         assert recorded_kwargs == [{'host': 'lock-host', 'port': 6380, 'db': 4, 'ssl': True, 'password': 'secret-value'}]
 
@@ -230,17 +208,24 @@ class TestRunLockHeartbeatStop:
             lock.unblock.set()
 
 
+@pytest.fixture
+def developer_gokart_lock_section() -> Iterator[None]:
+    """A [gokart_lock] section that a developer's luigi.cfg already has; the tests must leave it as it was."""
+    config = luigi.configuration.get_config()
+    config.add_section('gokart_lock')
+    config.set('gokart_lock', 'skew_margin', '5')
+    yield
+    assert dict(config.items('gokart_lock')) == {'skew_margin': '5'}
+    config.remove_section('gokart_lock')
+
+
 class TestMakeRunLockWithGcsUrl:
     @pytest.fixture
-    def gs_url(self, gcs_bucket: str) -> Iterator[None]:
-        import luigi.configuration
+    def gs_url(self, gcs_bucket: str, lock_config: Callable[..., None]) -> None:
+        lock_config(url=f'gs://{gcs_bucket}/locks')
 
-        config = luigi.configuration.get_config()
-        config.add_section('gokart_lock')
-        config.set('gokart_lock', 'url', f'gs://{gcs_bucket}/locks')
-        # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
-        yield
-        config.remove_section('gokart_lock')
+    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, gs_url: None):
+        assert isinstance(make_run_lock(_LockedTask(should_lock_run=True)), ObjectStorageRunLock)
 
     def test_gs_url_returns_an_object_storage_lock(self, gs_url: None):
         lock = make_run_lock(_LockedTask(should_lock_run=True))
@@ -272,23 +257,21 @@ class TestMakeRunLockWithGcsUrl:
 
 class TestMakeRunLockWithS3Url:
     @pytest.fixture
-    def s3_url(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    def s3_url(self, monkeypatch: pytest.MonkeyPatch, lock_config: Callable[..., None]) -> Iterator[Any]:
         import boto3
-        import luigi.configuration
         from moto import mock_aws
 
         monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'testing')
         monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'testing')
         monkeypatch.setenv('AWS_DEFAULT_REGION', 'us-east-1')
-        config = luigi.configuration.get_config()
-        config.add_section('gokart_lock')
-        config.set('gokart_lock', 'url', 's3://lock-bucket/locks')
-        # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
+        lock_config(url='s3://lock-bucket/locks')
         with mock_aws():
             client = boto3.client('s3', region_name='us-east-1')
             client.create_bucket(Bucket='lock-bucket')
             yield client
-        config.remove_section('gokart_lock')
+
+    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, s3_url: Any):
+        assert isinstance(make_run_lock(_LockedTask(should_lock_run=True)), ObjectStorageRunLock)
 
     def test_s3_url_returns_an_object_storage_lock_backed_by_s3(self, s3_url: Any):
         task = _LockedTask(should_lock_run=True)
