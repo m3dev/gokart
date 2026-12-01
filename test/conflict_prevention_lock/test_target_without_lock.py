@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest.mock import patch
 
 import fakeredis
 import luigi
-import luigi.configuration
 import pytest
 from redis.lock import Lock
 
@@ -18,22 +17,8 @@ import gokart
 
 
 @pytest.fixture(autouse=True)
-def redis_lock_url() -> Iterator[None]:
-    config = luigi.configuration.get_config()
-    existed = config.has_section('gokart_lock')
-    if not existed:
-        config.add_section('gokart_lock')
-    previous = cast(str | None, config.get('gokart_lock', 'url', fallback=None))
-    config.set('gokart_lock', 'url', 'redis://localhost:6379')
-    # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
-    yield
-    # restore, so that a section from the developer's luigi.cfg survives the test
-    if not existed:
-        config.remove_section('gokart_lock')
-    elif previous is None:
-        config.remove_option('gokart_lock', 'url')
-    else:
-        config.set('gokart_lock', 'url', previous)
+def redis_lock_url(lock_config: Callable[..., None]) -> None:
+    lock_config(url='redis://localhost:6379')
 
 
 @pytest.fixture(autouse=True)
