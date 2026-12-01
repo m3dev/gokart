@@ -61,9 +61,11 @@ def lock_config() -> Iterator[Callable[..., None]]:
     """Set options of the [gokart_lock] section for one test, e.g. lock_config(url='redis://localhost:6379')."""
     config = luigi.configuration.get_config()
     existed = config.has_section('gokart_lock')
-    if not existed:
-        config.add_section('gokart_lock')
-    previous = dict(config.items('gokart_lock'))
+    # raw, so that a `${ENV}` reference in the developer's luigi.cfg is restored as written
+    previous = dict(config.items('gokart_lock', raw=True)) if existed else {}
+    # start from an empty section, so that e.g. a short `timeout` in the developer's luigi.cfg does not leak into the test
+    config.remove_section('gokart_lock')
+    config.add_section('gokart_lock')
 
     def _set(**values: str) -> None:
         for name, value in values.items():
@@ -71,11 +73,8 @@ def lock_config() -> Iterator[Callable[..., None]]:
 
     yield _set
     # restore, so that a section from the developer's luigi.cfg survives the test
+    config.remove_section('gokart_lock')
     if existed:
-        for name in dict(config.items('gokart_lock')):
-            if name not in previous:
-                config.remove_option('gokart_lock', name)
+        config.add_section('gokart_lock')
         for name, value in previous.items():
             config.set('gokart_lock', name, value)
-    else:
-        config.remove_section('gokart_lock')

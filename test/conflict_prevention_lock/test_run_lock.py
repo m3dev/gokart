@@ -210,13 +210,25 @@ class TestRunLockHeartbeatStop:
 
 @pytest.fixture
 def developer_gokart_lock_section() -> Iterator[None]:
-    """A [gokart_lock] section that a developer's luigi.cfg already has; the tests must leave it as it was."""
+    """A [gokart_lock] section that a developer's luigi.cfg already has; the tests must leave it as it was.
+
+    Request it before the fixtures that use lock_config, so that it is in place when lock_config saves the section.
+    """
     config = luigi.configuration.get_config()
+    # the real luigi.cfg of whoever runs the tests may already have the section
+    original = dict(config.items('gokart_lock', raw=True)) if config.has_section('gokart_lock') else None
+    config.remove_section('gokart_lock')
     config.add_section('gokart_lock')
     config.set('gokart_lock', 'skew_margin', '5')
     yield
-    assert dict(config.items('gokart_lock')) == {'skew_margin': '5'}
+    left = dict(config.items('gokart_lock', raw=True)) if config.has_section('gokart_lock') else None
+    # restore before asserting, so that a failure does not leak the section into later tests
     config.remove_section('gokart_lock')
+    if original is not None:
+        config.add_section('gokart_lock')
+        for name, value in original.items():
+            config.set('gokart_lock', name, value)
+    assert left == {'skew_margin': '5'}
 
 
 class TestMakeRunLockWithGcsUrl:
