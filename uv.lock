@@ -101,16 +101,16 @@ wheels = [
 
 [[package]]
 name = "boto3"
-version = "1.44.10"
+version = "1.44.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "botocore" },
     { name = "jmespath" },
     { name = "s3transfer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/86/35/69d4f2406245a94e03ef4812902913c3f1d899c4dbc5438be2f55c5c0e51/boto3-1.44.10.tar.gz", hash = "sha256:4d5761c368ea199c2488401b86cfd966c132cbdb3c43b0390b25db69041f7989", size = 112760, upload-time = "2026-11-23T21:28:46.543Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/99/3d79148462a1164fce48a1df29c524123caa9b3f54aebea08ce653094483/boto3-1.44.15.tar.gz", hash = "sha256:578f6f3c6fa240ab822978e10824643407e18f5e8cd88d7dec0872fc37e9a5d9", size = 112733, upload-time = "2026-11-30T07:28:23.145Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/db/d2/809886fa059a287b8c994c48e00c5dd8c8814438852db61812e6e5c436e2/boto3-1.44.10-py3-none-any.whl", hash = "sha256:2ec7370e9f387bf5ba3ae93024d18b3a9fd07eb697062d81165e3672f16a9335", size = 140171, upload-time = "2026-11-23T21:28:44.368Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/d8/638d3cb31dc039ecc9855d849bd0808c53f7f41b8ac93d48d553d594fa9c/boto3-1.44.15-py3-none-any.whl", hash = "sha256:1d8db9d5c4cd9a5efa7cf72ebf7652413dc2a84d46164a4e1a516618ed6fab40", size = 140173, upload-time = "2026-11-30T07:28:21.948Z" },
 ]
 
 [[package]]
@@ -2701,14 +2701,14 @@ wheels = [
 
 [[package]]
 name = "testfixtures"
-version = "12.4.0"
+version = "12.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions", version = "4.12.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/b8/b1bd3ed5fe7df85ddaaebfd594046610151da623a7b941690c5bd1f2474a/testfixtures-12.4.0.tar.gz", hash = "sha256:cc0108614f88ace8817b587bea06615bdd225fec392ed3de8afabff5d1ef21c7", size = 203049, upload-time = "2026-10-02T14:29:25.434Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d2/58/af086aaa91a74a79005b01f4f5edeff158f5a1211cd21de5dd4b13d12401/testfixtures-12.5.0.tar.gz", hash = "sha256:021b3caf2b5c805edf361c7b25752f1221ac4273c8970aff6e379f8971029fe1", size = 208576, upload-time = "2026-11-25T10:48:36.788Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/f4/87a93d6b60a24b356460bc960ce36794a5a3accd01e5fe4925d7df983314/testfixtures-12.4.0-py3-none-any.whl", hash = "sha256:621a9a752806989e3dd78229bfc86936256565bb0982736d5ec1b2e59c23229e", size = 69609, upload-time = "2026-10-02T14:29:23.926Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/a2/0c30419fc19e2acd48dced0424c54429dc2a9ed5baf14957a56a64107417/testfixtures-12.5.0-py3-none-any.whl", hash = "sha256:76a4f6f7bf6f3cc31d75a0a217ded4d38ceedbf30ada9302af8f647435a6cc83", size = 71237, upload-time = "2026-11-25T10:48:35.57Z" },
 ]
 
 [[package]]
