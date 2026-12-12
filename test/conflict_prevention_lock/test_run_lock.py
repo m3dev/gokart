@@ -212,7 +212,7 @@ class TestRunLockHeartbeatStop:
 def developer_gokart_lock_section() -> Iterator[None]:
     """A [gokart_lock] section that a developer's luigi.cfg already has; the tests must leave it as it was.
 
-    Request it before the fixtures that use lock_config, so that it is in place when lock_config saves the section.
+    It must be set up before lock_config saves the section, so a test that requests it gets gs_url / s3_url with request.getfixturevalue.
     """
     config = luigi.configuration.get_config()
     # the real luigi.cfg of whoever runs the tests may already have the section
@@ -236,7 +236,9 @@ class TestMakeRunLockWithGcsUrl:
     def gs_url(self, gcs_bucket: str, lock_config: Callable[..., None]) -> None:
         lock_config(url=f'gs://{gcs_bucket}/locks')
 
-    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, gs_url: None):
+    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, request: pytest.FixtureRequest):
+        # requested here rather than as an argument, so that gs_url comes after the developer's section
+        request.getfixturevalue('gs_url')
         assert isinstance(make_run_lock(_LockedTask(should_lock_run=True)), ObjectStorageRunLock)
 
     def test_gs_url_returns_an_object_storage_lock(self, gs_url: None):
@@ -282,7 +284,9 @@ class TestMakeRunLockWithS3Url:
             client.create_bucket(Bucket='lock-bucket')
             yield client
 
-    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, s3_url: Any):
+    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, request: pytest.FixtureRequest):
+        # requested here rather than as an argument, so that s3_url comes after the developer's section
+        request.getfixturevalue('s3_url')
         assert isinstance(make_run_lock(_LockedTask(should_lock_run=True)), ObjectStorageRunLock)
 
     def test_s3_url_returns_an_object_storage_lock_backed_by_s3(self, s3_url: Any):
