@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import ctypes
 import enum
 import io
 import logging
-import multiprocessing
 from collections.abc import Callable
 from dataclasses import dataclass
 from logging import getLogger
@@ -16,12 +14,10 @@ import luigi.execution_summary
 from luigi import LuigiStatusCode, rpc, scheduler, task_register
 from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_random_exponential
 
 import gokart
 import gokart.tree.task_info
 from gokart import worker
-from gokart.conflict_prevention_lock.task_lock import TaskLockException
 from gokart.in_memory.repository import in_memory_scope
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
@@ -51,8 +47,7 @@ class LoggerConfig:
 class GokartBuildError(Exception):
     """Raised when ``gokart.build`` failed. This exception contains raised exceptions in the task execution.
 
-    ``raised_exceptions`` holds the exceptions of failed task runs. When ``gokart.build`` retried on ``HasLockedTaskException``, it holds only
-    those of the last attempt. ``status`` is the ``luigi.LuigiStatusCode`` of the build and is the authoritative signal:
+    ``raised_exceptions`` holds the exceptions of failed task runs. ``status`` is the ``luigi.LuigiStatusCode`` of the build and is the authoritative signal:
     for ``MISSING_EXT`` / ``NOT_RUN`` / ``SCHEDULING_FAILED`` no task run failed, so ``raised_exceptions`` has nothing for them.
     ``status`` can also be ``SUCCESS_WITH_RETRY``: every failed task succeeded on a retry, but the requested task still did not complete.
     """
@@ -66,25 +61,6 @@ class GokartBuildError(Exception):
         # WHY: Exception.__reduce__ rebuilds the error as cls(*self.args), which lacks the required raised_exceptions.
         # Then the error can't be sent back from a multiprocessing worker. __dict__ keeps the other attributes.
         return (self.__class__, (*self.args, self.raised_exceptions), self.__dict__)
-
-
-class HasLockedTaskException(Exception):
-    """Raised when the task failed to acquire the lock in the task execution."""
-
-
-class TaskLockExceptionRaisedFlag:
-    def __init__(self):
-        # With workers > 1, tasks run in forked processes and the FAILURE event is triggered there.
-        # Keep the flag in shared memory so that the parent process can see it.
-        self._flag = multiprocessing.get_context('fork').RawValue(ctypes.c_bool, False)
-
-    @property
-    def flag(self) -> bool:
-        return bool(self._flag.value)
-
-    @flag.setter
-    def flag(self, value: bool) -> None:
-        self._flag.value = value
 
 
 class WorkerProtocol(Protocol):
@@ -188,8 +164,6 @@ def build(
     return_value: Literal[True] = True,
     reset_register: bool = True,
     log_level: int = logging.ERROR,
-    task_lock_exception_max_tries: int = 10,
-    task_lock_exception_max_wait_seconds: int = 600,
     **env_params: Any,
 ) -> T: ...
 
@@ -200,8 +174,6 @@ def build(
     return_value: Literal[False],
     reset_register: bool = True,
     log_level: int = logging.ERROR,
-    task_lock_exception_max_tries: int = 10,
-    task_lock_exception_max_wait_seconds: int = 600,
     **env_params: Any,
 ) -> None: ...
 
@@ -211,8 +183,6 @@ def build(
     return_value: bool = True,
     reset_register: bool = True,
     log_level: int = logging.ERROR,
-    task_lock_exception_max_tries: int = 10,
-    task_lock_exception_max_wait_seconds: int = 600,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     **env_params: Any,
 ) -> T | None:
@@ -230,34 +200,20 @@ def build(
         logger.removeHandler(log_handler_before_run)
         log_handler_before_run.close()
 
-        task_lock_exception_raised = TaskLockExceptionRaisedFlag()
         raised_exceptions: dict[str, list[Exception]] = {}
 
         @cast(Any, TaskOnKart).event_handler(luigi.Event.FAILURE)
         def when_failure(task: Any, exception: BaseException):
-            if isinstance(exception, TaskLockException):
-                task_lock_exception_raised.flag = True
-            else:
-                # WHY: a task run can fail with a BaseException such as SystemExit. It is kept as is, but the public type of
-                # GokartBuildError.raised_exceptions stays list[Exception], since widening it would break typed callers.
-                raised_exceptions.setdefault(task.make_unique_id(), []).append(cast(Exception, exception))
+            # WHY: a task run can fail with a BaseException such as SystemExit. It is kept as is, but the public type of
+            # GokartBuildError.raised_exceptions stays list[Exception], since widening it would break typed callers.
+            raised_exceptions.setdefault(task.make_unique_id(), []).append(cast(Exception, exception))
 
         def when_child_process_failure(task: Any, exception: BaseException):
             # WHY: the worker calls this for every task, but the FAILURE event handler above fires only for TaskOnKart.
             if isinstance(task, TaskOnKart):
                 when_failure(task, exception)
 
-        @retry(
-            retry=retry_if_exception_type(HasLockedTaskException),
-            stop=stop_after_attempt(task_lock_exception_max_tries),
-            wait=wait_random_exponential(multiplier=0.5, max=task_lock_exception_max_wait_seconds),
-            reraise=True,
-        )
-        def _build_task():
-            task_lock_exception_raised.flag = False
-            # WHY: each retry runs a new luigi.build that reruns the failed tasks, so GokartBuildError has to hold only the exceptions
-            # of the last attempt, the one that its status and summary describe.
-            raised_exceptions.clear()
+        try:
             result = cast(Any, luigi).build(
                 [task],
                 worker_scheduler_factory=WorkerSchedulerFactory(on_child_process_failure=when_child_process_failure),
@@ -266,8 +222,6 @@ def build(
                 log_level=logging.getLevelName(log_level),
                 **env_params,
             )
-            if task_lock_exception_raised.flag:
-                raise HasLockedTaskException()
             result = cast(LuigiRunResult, result)
             # WHY: MISSING_EXT / NOT_RUN mean the requested task did not run.
             if result.status not in (LuigiStatusCode.SUCCESS, LuigiStatusCode.SUCCESS_WITH_RETRY):
@@ -282,8 +236,5 @@ def build(
                     status=result.status,
                 )
             return _get_output(task) if return_value else None
-
-        try:
-            return _build_task()
         finally:
             cast(Any, TaskOnKart).remove_event_handler(luigi.Event.FAILURE, when_failure)

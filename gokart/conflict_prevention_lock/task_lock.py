@@ -16,10 +16,6 @@ class TaskLockParams(NamedTuple):
     redis_ssl: bool = False
 
 
-class TaskLockException(Exception):
-    """Makes gokart.build retry the build when raised from a task. gokart itself does not raise it."""
-
-
 def make_task_lock_key(file_path: str, unique_id: str | None) -> str:
     basename_without_ext = os.path.splitext(os.path.basename(file_path))[0]
     return f'{basename_without_ext}_{unique_id}'
