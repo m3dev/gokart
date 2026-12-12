@@ -13,9 +13,12 @@ import luigi.retcodes
 import luigi.setup_logging
 from luigi.cmdline_parser import CmdlineParser
 
-import gokart
 from gokart.build import WorkerSchedulerFactory
+from gokart.info import tree_info
 from gokart.object_storage import ObjectStorage
+from gokart.task import TaskOnKart
+from gokart.tree.task_info import make_task_info_as_tree_str
+from gokart.workspace_management import delete_local_unnecessary_outputs
 
 logger = getLogger(__name__)
 
@@ -25,19 +28,19 @@ def _global_instance(cmdline_args: list[str]) -> AbstractContextManager[CmdlineP
     return cast(AbstractContextManager[CmdlineParser], cast(Any, CmdlineParser).global_instance(cmdline_args))
 
 
-def _get_task_obj(cp: CmdlineParser) -> gokart.TaskOnKart[Any]:
-    return cast(gokart.TaskOnKart[Any], cp.get_task_obj())
+def _get_task_obj(cp: CmdlineParser) -> TaskOnKart[Any]:
+    return cast(TaskOnKart[Any], cp.get_task_obj())
 
 
 def _run_tree_info(cmdline_args: list[str], details: bool):
     with _global_instance(cmdline_args) as cp:
-        gokart.tree_info().output().dump(gokart.make_task_info_as_tree_str(_get_task_obj(cp), details=details))
+        tree_info().output().dump(make_task_info_as_tree_str(_get_task_obj(cp), details=details))
 
 
 def _try_tree_info(cmdline_args: list[str]):
     with _global_instance(cmdline_args):
-        mode = gokart.tree_info().mode
-        output_path = gokart.tree_info().output().path()
+        mode = tree_info().mode
+        output_path = tree_info().output().path()
 
     # do nothing if `mode` is empty.
     if mode == '':
@@ -61,7 +64,7 @@ def _try_to_delete_unnecessary_output_file(cmdline_args: list[str]) -> None:
             if ObjectStorage.if_object_storage_path(task.workspace_directory):
                 logger.info('delete-unnecessary-output-files is not support s3/gcs.')
             else:
-                gokart.delete_local_unnecessary_outputs(task)
+                delete_local_unnecessary_outputs(task)
             sys.exit()
 
 
@@ -118,7 +121,7 @@ def run(cmdline_args: list[str] | None = None, set_retcode: bool = True):
 
     _try_tree_info(cmdline_args)
     _try_to_delete_unnecessary_output_file(cmdline_args)
-    # imported lazily because gokart.testing imports gokart, which would make a circular import at module level
+    # WHY: gokart.testing imports gokart.run, so importing it at module level would make a circular import
     from gokart.testing import try_to_run_test_for_empty_data_frame
 
     try_to_run_test_for_empty_data_frame(cmdline_args)

@@ -6,14 +6,14 @@ import pathlib
 from logging import getLogger
 from typing import Any
 
-import gokart
 from gokart.target import is_persistent_target, target_path
+from gokart.task import TaskOnKart
 from gokart.utils import flatten
 
 logger = getLogger(__name__)
 
 
-def _get_all_output_file_paths(task: gokart.TaskOnKart[Any]) -> list[str]:
+def _get_all_output_file_paths(task: TaskOnKart[Any]) -> list[str]:
     # WHY: an in-memory key looks like a file path, but the in-memory output does not use the file there.
     output_paths = [target_path(t) for t in flatten(task.output()) if is_persistent_target(t)]
     children = flatten(task.requires())
@@ -21,7 +21,7 @@ def _get_all_output_file_paths(task: gokart.TaskOnKart[Any]) -> list[str]:
     return output_paths
 
 
-def delete_local_unnecessary_outputs(task: gokart.TaskOnKart[Any]) -> None:
+def delete_local_unnecessary_outputs(task: TaskOnKart[Any]) -> None:
     task.make_unique_id()  # this is required to make unique ids.
     # WHY: rglob drops a leading './' (the default workspace_directory is './resources/') and tasks may write the same directory
     # differently, so the directories are resolved before comparing. rglob does not descend into symlinked directories, so the paths
