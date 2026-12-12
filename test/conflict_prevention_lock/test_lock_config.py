@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
+import warnings
+from collections.abc import Callable, Iterator
+from typing import Any, cast
 
+import luigi
+import luigi.configuration
 import pytest
 
 import gokart
@@ -16,6 +20,71 @@ from gokart.conflict_prevention_lock.task_lock import make_task_lock_params_for_
 
 class _Task(gokart.TaskOnKart[Any]):
     task_namespace = __name__
+
+
+@pytest.fixture
+def config_option() -> Iterator[Callable[[str, str, str], None]]:
+    """Set an option of any config section for one test, and restore the config afterwards."""
+    config = luigi.configuration.get_config()
+    saved: list[tuple[str, str, bool, str | None]] = []
+
+    def _set(section: str, name: str, value: str) -> None:
+        existed = config.has_section(section)
+        if not existed:
+            config.add_section(section)
+        previous = cast(str, config.get(section, name, raw=True)) if existed and config.has_option(section, name) else None
+        saved.append((section, name, existed, previous))
+        config.set(section, name, value)
+
+    yield _set
+    for section, name, existed, previous in reversed(saved):
+        if not existed:
+            config.remove_section(section)
+        elif previous is None:
+            config.remove_option(section, name)
+        else:
+            config.set(section, name, previous)
+
+
+class TestRemovedRedisOptionsInConfig:
+    """Options left in a config file would otherwise be ignored silently, and the run lock would no longer be taken."""
+
+    @pytest.mark.parametrize('name', ['redis_host', 'redis_port', 'redis_timeout'])
+    def test_an_option_in_the_task_on_kart_section_is_rejected(self, config_option: Callable[[str, str, str], None], name: str):
+        config_option('TaskOnKart', name, '1')
+        with pytest.raises(ValueError, match=rf'{name} of \[TaskOnKart\] was removed in gokart 2\.0\.0.*\[gokart_lock\]'):
+            _Task()
+
+    def test_an_option_in_the_section_of_the_task_is_rejected(self, config_option: Callable[[str, str, str], None]):
+        family = _Task.get_task_family()
+        config_option(family, 'redis_host', 'localhost')
+        with warnings.catch_warnings():
+            # luigi warns that the option is not consumed by the task
+            warnings.simplefilter('ignore')
+            with pytest.raises(ValueError, match=rf'redis_host of \[{family}\] was removed in gokart 2\.0\.0'):
+                _Task()
+
+    def test_a_dash_style_option_is_rejected(self, config_option: Callable[[str, str, str], None]):
+        config_option('TaskOnKart', 'redis-port', '6379')
+        with warnings.catch_warnings():
+            # luigi warns that dash-style options are deprecated
+            warnings.simplefilter('ignore')
+            with pytest.raises(ValueError, match=r'redis_port of \[TaskOnKart\]'):
+                _Task()
+
+    def test_a_task_without_the_options_is_created(self, config_option: Callable[[str, str, str], None]):
+        config_option('TaskOnKart', 'fail_on_empty_dump', 'false')
+        _Task()
+
+    def test_a_parameter_of_the_task_with_the_same_name_is_not_rejected(self, config_option: Callable[[str, str, str], None]):
+        # Since gokart 2.0.0 the names are free, so a task may declare e.g. the host of the Redis it writes to.
+        config_option(_TaskWithRedisHost.get_task_family(), 'redis_host', 'cache.example.com')
+        assert _TaskWithRedisHost().redis_host == 'cache.example.com'  # pyright: ignore[reportCallIssue]
+
+
+class _TaskWithRedisHost(gokart.TaskOnKart[Any]):
+    task_namespace = __name__
+    redis_host: luigi.Parameter[str] = luigi.Parameter()
 
 
 class TestParseLockUrl:

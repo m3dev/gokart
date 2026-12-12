@@ -25,6 +25,7 @@ from gokart._pandas import is_pandas_data_frame
 from gokart.conflict_prevention_lock.lock_config import (
     check_object_storage_lock_settings,
     check_redis_lock_settings,
+    check_removed_task_lock_options,
     resolve_redis_lock_settings,
     uses_object_storage_lock,
 )
@@ -180,6 +181,8 @@ class TaskOnKart(luigi.Task, Generic[T]):
         # However, @lru_cache cannot be used as a decorator because luigi.Task employs metaclass tricks.
         self._cache_to_str_params()
 
+        # [TaskOnKart] is read by _add_configuration and the section of the task by luigi, so both used to set redis_*.
+        check_removed_task_lock_options(('TaskOnKart', self.get_task_family()), cast(dict[str, Any], cast(Any, self).param_kwargs))
         # Resolved here, so that an unsupported `url` fails at construction; the run lock reads the result.
         self._lock_settings = resolve_redis_lock_settings()
         if self.should_lock_run:

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Container, Iterable
 from typing import Any, NamedTuple, cast
 from urllib.parse import urlsplit
 
 import luigi
+import luigi.configuration
 
 DEFAULT_REDIS_PORT = 6379
 DEFAULT_LOCK_TIMEOUT = 180
@@ -17,6 +19,7 @@ LOCK_EXTEND_SECONDS = 10
 LOCK_REQUEST_TIMEOUT_SECONDS = 10
 LOCK_REQUEST_RETRY_DEADLINE_SECONDS = 30
 OBJECT_STORAGE_SCHEMES = ('gs', 's3')
+REMOVED_TASK_LOCK_OPTIONS = ('redis_host', 'redis_port', 'redis_timeout')
 
 
 class gokart_lock(luigi.Config):
@@ -126,6 +129,20 @@ def check_object_storage_lock_settings(timeout: int) -> None:
     skew_margin = gokart_lock().skew_margin
     if skew_margin < 0:
         raise ValueError(f'`[gokart_lock] skew_margin` must not be negative, not {skew_margin}.')
+
+
+def check_removed_task_lock_options(sections: Iterable[str], param_names: Container[str]) -> None:
+    """Reject the task-level redis_* options removed in gokart 2.0.0 when a config file still sets them.
+
+    Ignoring them would silently move the run lock they used to configure to whatever `url` of [gokart_lock] points at.
+    An option named after a parameter that the task declares itself is that parameter's value, so it is left alone.
+    """
+    config = cast(Any, luigi.configuration).get_config()
+    names = [name for name in REMOVED_TASK_LOCK_OPTIONS if name not in param_names]
+    for section in sections:
+        for name in names:
+            if config.has_option(section, name):
+                raise ValueError(f'{name} of [{section}] was removed in gokart 2.0.0. Use `url` and `timeout` of the [gokart_lock] section instead.')
 
 
 def resolve_redis_lock_settings() -> RedisLockSettings:
