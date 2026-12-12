@@ -2,12 +2,10 @@ import subprocess
 import sys
 import textwrap
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable
 from pathlib import Path
-from typing import cast
 
 import luigi
-import luigi.configuration
 import pytest
 
 import gokart
@@ -83,48 +81,14 @@ class _LockConfiguredTask(gokart.TaskOnKart[str]):
 
 
 @pytest.mark.usefixtures('without_redis')
-def test_task_with_redis_host_and_port_raises_install_hint_at_construction() -> None:
-    # Failing here, before the worker takes the run lock, reports a missing extra where the task is created.
-    with pytest.raises(ImportError, match=r'pip install gokart\[redis\]'):
-        _LockConfiguredTask(random_id=uuid.uuid4().hex, redis_host='localhost', redis_port=6379, should_lock_run=True)
-
-
-@pytest.mark.usefixtures('without_redis')
-def test_task_with_redis_host_and_port_does_not_need_redis_without_should_lock_run(tmp_path: Path) -> None:
-    # Only the run lock uses Redis.
-    task = _LockConfiguredTask(random_id=uuid.uuid4().hex, redis_host='localhost', redis_port=6379, workspace_directory=str(tmp_path))
-    assert gokart.build(task, reset_register=False) == 'done'
-
-
-@pytest.mark.usefixtures('without_redis')
-def test_task_without_both_redis_host_and_port_does_not_need_redis() -> None:
-    # Locks are taken only when both are set, so redis is not needed otherwise.
-    _LockConfiguredTask(random_id=uuid.uuid4().hex, redis_host='localhost')
-    _LockConfiguredTask(random_id=uuid.uuid4().hex, redis_port=6379)
-
-
-@pytest.mark.usefixtures('without_redis')
 def test_build_without_redis(tmp_path: Path) -> None:
     task = _LockConfiguredTask(random_id=uuid.uuid4().hex, workspace_directory=str(tmp_path))
     assert gokart.build(task, reset_register=False) == 'done'
 
 
 @pytest.fixture
-def redis_lock_url() -> Iterator[None]:
-    config = luigi.configuration.get_config()
-    existed = config.has_section('gokart_lock')
-    if not existed:
-        config.add_section('gokart_lock')
-    previous = cast(str | None, config.get('gokart_lock', 'url', fallback=None))
-    config.set('gokart_lock', 'url', 'redis://localhost:6379')
-    # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
-    yield
-    if not existed:
-        config.remove_section('gokart_lock')
-    elif previous is None:
-        config.remove_option('gokart_lock', 'url')
-    else:
-        config.set('gokart_lock', 'url', previous)
+def redis_lock_url(lock_config: Callable[..., None]) -> None:
+    lock_config(url='redis://localhost:6379')
 
 
 @pytest.mark.usefixtures('without_redis', 'redis_lock_url')
