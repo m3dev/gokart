@@ -64,7 +64,7 @@ pip install gokart[redis]  # Redis lock support
 pip install gokart[all]  # pandas, S3, GCS and Redis
 ```
 
-pandas is still installed by `pip install gokart`, but it will become optional in a future major release ([#674](https://github.com/m3dev/gokart/issues/674)). If you use pandas with gokart, depend on `gokart[pandas]`.
+`pip install gokart` does not install pandas or pyarrow. Install `gokart[pandas]` to use the [features for pandas](https://gokart.readthedocs.io/en/latest/for_pandas.html), including CSV, TSV, JSON, NDJSON, Parquet and Feather files of tasks that are not typed with a polars DataFrame or LazyFrame.
 
 
 # Quickstart
@@ -100,7 +100,6 @@ Hello, world!
 We introduce type-annotations to make a gokart pipeline robust.
 Please check the following example to see how to use type-annotations on gokart.
 Type checkers that support `dataclass_transform`, such as mypy and pyright, check this example without any plugin.
-(The [mypy plugin](https://gokart.readthedocs.io/en/latest/mypy_plugin.html) is deprecated, will be removed in gokart 2.0.0 ([#685](https://github.com/m3dev/gokart/issues/685)), and does not support this style.)
 
 ```python
 import gokart
