@@ -11,14 +11,13 @@ __all__ = [
     'build',
     'delete_local_unnecessary_outputs',
     'make_task_info_as_tree_str',
-    'make_tree_info',
     'run',
     'test_run',
     'tree_info',
 ]
 
 from gokart.build import WorkerSchedulerFactory, build
-from gokart.info import make_tree_info, tree_info
+from gokart.info import tree_info
 from gokart.pandas_type_config import PandasTypeConfig
 from gokart.parameter import (
     ExplicitBoolParameter,

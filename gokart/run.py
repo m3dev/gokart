@@ -31,7 +31,7 @@ def _get_task_obj(cp: CmdlineParser) -> gokart.TaskOnKart[Any]:
 
 def _run_tree_info(cmdline_args: list[str], details: bool):
     with _global_instance(cmdline_args) as cp:
-        gokart.tree_info().output().dump(gokart.make_tree_info(_get_task_obj(cp), details=details))
+        gokart.tree_info().output().dump(gokart.make_task_info_as_tree_str(_get_task_obj(cp), details=details))
 
 
 def _try_tree_info(cmdline_args: list[str]):
