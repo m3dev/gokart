@@ -1,12 +1,12 @@
 import os
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from unittest.mock import patch
 
-import luigi.configuration
 import pytest
 
 from gokart.s3_config import S3Config
+from test.util import LuigiConfig
 
 
 class TestS3Config(unittest.TestCase):
@@ -28,16 +28,8 @@ class TestS3Config(unittest.TestCase):
 
 
 @pytest.fixture
-def luigi_s3_section() -> Iterator[Callable[..., None]]:
-    config = luigi.configuration.get_config()
-    config.add_section('s3')
-
-    def _set(**values: str) -> None:
-        for name, value in values.items():
-            config.set('s3', name, value)
-
-    yield _set
-    config.remove_section('s3')
+def luigi_s3_section(luigi_config: LuigiConfig) -> Callable[..., None]:
+    return luigi_config.section('s3')
 
 
 @pytest.fixture(autouse=True)
