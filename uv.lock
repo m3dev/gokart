@@ -852,22 +852,22 @@ test-without-pandas = [
 
 [package.metadata]
 requires-dist = [
-    { name = "boto3", marker = "extra == 'all'" },
-    { name = "boto3", marker = "extra == 's3'" },
+    { name = "boto3", marker = "extra == 'all'", specifier = ">=1.35.0" },
+    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.0" },
     { name = "botocore", marker = "extra == 'all'", specifier = ">=1.35.69" },
     { name = "botocore", marker = "extra == 's3'", specifier = ">=1.35.69" },
-    { name = "dill" },
+    { name = "dill", specifier = ">=0.3.6" },
     { name = "google-cloud-storage", marker = "extra == 'all'", specifier = ">=2.18.2" },
     { name = "google-cloud-storage", marker = "extra == 'gcs'", specifier = ">=2.18.2" },
     { name = "luigi", specifier = ">=3.8.1" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=1.26.0" },
     { name = "pandas", marker = "extra == 'all'", specifier = ">=3" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = ">=3" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.7.1" },
-    { name = "pyarrow", marker = "extra == 'all'" },
-    { name = "pyarrow", marker = "extra == 'pandas'" },
-    { name = "redis", marker = "extra == 'all'" },
-    { name = "redis", marker = "extra == 'redis'" },
+    { name = "pyarrow", marker = "extra == 'all'", specifier = ">=13.0.0" },
+    { name = "pyarrow", marker = "extra == 'pandas'", specifier = ">=13.0.0" },
+    { name = "redis", marker = "extra == 'all'", specifier = ">=4.3" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=4.3" },
 ]
 provides-extras = ["all", "gcs", "pandas", "polars", "redis", "s3"]
 
@@ -877,22 +877,22 @@ lint = [
     { name = "ruff" },
 ]
 test = [
-    { name = "boto3" },
+    { name = "boto3", specifier = ">=1.35.0" },
     { name = "boto3-stubs", extras = ["s3"], specifier = ">=1.43.126" },
-    { name = "fakeredis" },
-    { name = "gcp-storage-emulator" },
+    { name = "fakeredis", specifier = ">=2.41.0" },
+    { name = "gcp-storage-emulator", specifier = ">=2026.7.18" },
     { name = "gokart", extras = ["pandas"] },
-    { name = "google-cloud-storage" },
-    { name = "lupa" },
-    { name = "matplotlib" },
+    { name = "google-cloud-storage", specifier = ">=2.18.2" },
+    { name = "lupa", specifier = ">=2.1" },
+    { name = "matplotlib", specifier = ">=3.6.0" },
     { name = "moto", specifier = ">=5.1.22" },
     { name = "pandas-stubs", specifier = ">=3.1.0.261029" },
     { name = "polars", specifier = ">=1.7.1" },
-    { name = "psutil" },
+    { name = "psutil", specifier = ">=5.9.4" },
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "pytest-xdist" },
+    { name = "pytest", specifier = ">=8.0.0" },
+    { name = "pytest-cov", specifier = ">=5.0.0" },
+    { name = "pytest-xdist", specifier = ">=3.5.0" },
 ]
 test-without-pandas = [
     { name = "packaging" },
