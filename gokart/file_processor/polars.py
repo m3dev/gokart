@@ -67,11 +67,10 @@ class JsonFileProcessorPolars(FileProcessor):
 
     def __init__(self, orient: Literal['records'] | None = None, lazy: bool = False):
         _check_polars_installed()
-        # polars can only read/write a JSON array of records (None) or NDJSON ('records'); failing here instead of ignoring
-        # the orient keeps a file from silently being written in a different layout than the one requested.
+        # polars only reads/writes a JSON array of records, which is what both None and 'records' mean; failing here instead of
+        # ignoring the orient keeps a file from silently being written in a different layout than the one requested.
         if orient not in (None, 'records'):
             raise ValueError(f"orient={orient!r} is not supported with the polars backend; only None and 'records' are supported.")
-        self._orient = orient
         self._lazy = lazy
 
     def format(self):
@@ -81,14 +80,9 @@ class JsonFileProcessorPolars(FileProcessor):
         import polars as pl
 
         try:
-            if self._orient == 'records':
-                if self._lazy:
-                    return pl.scan_ndjson(file)
-                return pl.read_ndjson(file)
-            else:
-                # polars doesn't have scan_json, so we read and convert if lazy
-                df = pl.read_json(file)
-                return df.lazy() if self._lazy else df
+            # polars doesn't have scan_json, so we read and convert if lazy
+            df = pl.read_json(file)
+            return df.lazy() if self._lazy else df
         except Exception as e:
             # Handle empty files
             if 'empty' in str(e).lower() or 'no data' in str(e).lower():
@@ -102,10 +96,7 @@ class JsonFileProcessorPolars(FileProcessor):
             obj = obj.collect()
         if not isinstance(obj, pl.DataFrame):
             raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
-        if self._orient == 'records':
-            obj.write_ndjson(file)
-        else:
-            obj.write_json(file)
+        obj.write_json(file)
 
 
 class NdjsonFileProcessorPolars(FileProcessor):
