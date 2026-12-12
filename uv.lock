@@ -617,8 +617,8 @@ test-without-pandas = [
 
 [package.metadata]
 requires-dist = [
-    { name = "boto3", marker = "extra == 'all'", specifier = ">=1.35.0" },
-    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.0" },
+    { name = "boto3", marker = "extra == 'all'", specifier = ">=1.35.69" },
+    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.69" },
     { name = "botocore", marker = "extra == 'all'", specifier = ">=1.35.69" },
     { name = "botocore", marker = "extra == 's3'", specifier = ">=1.35.69" },
     { name = "dill", specifier = ">=0.3.6" },
@@ -642,7 +642,7 @@ lint = [
     { name = "ruff" },
 ]
 test = [
-    { name = "boto3", specifier = ">=1.35.0" },
+    { name = "boto3", specifier = ">=1.35.69" },
     { name = "boto3-stubs", extras = ["s3"], specifier = ">=1.43.126" },
     { name = "fakeredis", specifier = ">=2.41.0" },
     { name = "gcp-storage-emulator", specifier = ">=2026.7.18" },
