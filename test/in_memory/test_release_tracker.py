@@ -50,8 +50,8 @@ class TestOutputReleaseTracker:
         tracker.add_dependencies('root', ['dep'])
 
         assert tracker.finish('root') == ['dep']
-        assert tracker.finish('root') == []
         assert repository.has('root_key')
+        assert not repository.has('dep_key')
 
     def test_keeps_key_while_another_task_holding_it_is_unreleased(self, repository: InMemoryCacheRepository) -> None:
         tracker = OutputReleaseTracker()
@@ -72,11 +72,13 @@ class TestOutputReleaseTracker:
 
         assert tracker.finish('a') == []
 
-    def test_dependency_added_later_by_dynamic_yield_is_tracked(self, repository: InMemoryCacheRepository) -> None:
+    def test_adding_the_same_dependency_twice_is_idempotent(self, repository: InMemoryCacheRepository) -> None:
         tracker = OutputReleaseTracker()
         tracker.register('dep', [_target(repository, 'dep_key')])
         tracker.add_dependencies('a', ['dep'])
         tracker.add_dependencies('b', ['dep'])
+        # WHY: a task that is added again (e.g. to reschedule missing dependencies) registers the same dependency once more,
+        # which must not make 'dep' wait for a second finish of 'a'.
         tracker.add_dependencies('a', ['dep'])
 
         assert tracker.finish('a') == []
