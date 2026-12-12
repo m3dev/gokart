@@ -165,6 +165,7 @@ This can be disabled by passing ``False`` to ``abbr`` flag:
 
 ``gokart.tree.task_info.make_task_info_as_table()`` will return a table containing the information of significant parameters and dependent tasks as a pandas DataFrame.
 This table contains `task name`, `cache unique id`, `cache file path`, `task parameters`, `task processing time`, `completed flag`, and `task log`.
+It needs the ``pandas`` extra: ``pip install gokart[pandas]``.
 
 .. code:: python
 
@@ -190,6 +191,7 @@ This table contains `task name`, `cache unique id`, `cache file path`, `task par
 -----------------------------------------
 
 ``gokart.tree.task_info.dump_task_info_table()`` will dump the task_info table made at ``make_task_info_as_table()`` to a file.
+Like ``make_task_info_as_table()``, it needs ``gokart[pandas]``.
 
 .. code:: python
 
