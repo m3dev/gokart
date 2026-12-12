@@ -76,9 +76,10 @@ JsonFileProcessor
     # For pandas (default)
     processor = JsonFileProcessor(dataframe_type='pandas')
 
-.. warning::
-   ``JsonFileProcessor(orient='records')`` reads and writes newline-delimited JSON, which is deprecated: it emits a ``FutureWarning``, and in gokart 2.0.0 it reads and writes a JSON array (`#685 <https://github.com/m3dev/gokart/issues/685>`_).
-   Use ``NdjsonFileProcessor`` below to keep newline-delimited JSON.
+.. note::
+   ``JsonFileProcessor(orient='records')`` reads and writes a JSON array of records (``[{"a": 1}, {"a": 2}]``) with both pandas and Polars.
+   Before gokart 2.0.0 it read and wrote newline-delimited JSON; use ``NdjsonFileProcessor`` below (or the ``.ndjson`` extension) for newline-delimited JSON.
+   Polars cannot scan a JSON array lazily, so ``dataframe_type='polars-lazy'`` reads the whole file before returning a ``LazyFrame``; ``NdjsonFileProcessor`` scans it lazily.
 
 
 NdjsonFileProcessor
@@ -209,7 +210,7 @@ Important Notes
 
 **File Format Compatibility**
 
-CSV, Parquet and Feather files created with Polars processors can be read by pandas processors and vice versa. Interoperability of JSON files between pandas and Polars is not guaranteed.
+CSV, Parquet and Feather files created with Polars processors can be read by pandas processors and vice versa. JSON files written with ``orient='records'`` can also be read by either; interoperability of JSON files with ``orient=None`` is not guaranteed.
 
 **JSON orient**
 

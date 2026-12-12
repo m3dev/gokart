@@ -1,10 +1,11 @@
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import fakeredis
 import luigi
+import luigi.configuration
 import pytest
 from redis.lock import Lock
 
@@ -26,19 +27,20 @@ def server():
         yield server
 
 
-def _make_task(redis_timeout: int = 180) -> _LockedTask:
-    return _LockedTask(redis_host='0.0.0.0', redis_port=12345, redis_timeout=redis_timeout, should_lock_run=True)
+def _make_task(lock_config: Callable[..., None], timeout: int = 180) -> _LockedTask:
+    lock_config(url='redis://0.0.0.0:12345', timeout=str(timeout))
+    return _LockedTask(should_lock_run=True)
 
 
 class TestMakeRunLock:
     def test_returns_none_when_should_lock_run_is_false(self):
-        assert make_run_lock(_LockedTask(redis_host='0.0.0.0', redis_port=12345)) is None
+        assert make_run_lock(_LockedTask()) is None
 
     def test_returns_none_for_non_gokart_task(self):
         assert make_run_lock(luigi.Task()) is None
 
-    def test_returns_redis_lock_when_should_lock_run_is_true(self, server: fakeredis.FakeServer):
-        assert isinstance(make_run_lock(_make_task()), RedisRunLock)
+    def test_returns_redis_lock_when_should_lock_run_is_true(self, server: fakeredis.FakeServer, lock_config: Callable[..., None]):
+        assert isinstance(make_run_lock(_make_task(lock_config)), RedisRunLock)
 
 
 class TestRedisRunLockOptions:
@@ -56,42 +58,13 @@ class TestRedisRunLockOptions:
         with patch('redis.Redis', side_effect=_make_client):
             yield recorded
 
-    @pytest.fixture
-    def gokart_lock_url(self) -> Iterator[Any]:
-        import luigi.configuration
-
-        config = luigi.configuration.get_config()
-        existed = config.has_section('gokart_lock')
-        if not existed:
-            config.add_section('gokart_lock')
-        previous = dict(config.items('gokart_lock'))
-        # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
-
-        def _set(url: str) -> None:
-            config.set('gokart_lock', 'url', url)
-
-        yield _set
-        # restore, so that a section from the developer's luigi.cfg survives the test
-        if existed:
-            for name in dict(config.items('gokart_lock')):
-                if name not in previous:
-                    config.remove_option('gokart_lock', name)
-            for name, value in previous.items():
-                config.set('gokart_lock', name, value)
-        else:
-            config.remove_section('gokart_lock')
-
-    def test_db_tls_and_password_from_the_url_reach_redis(self, recorded_kwargs: list[dict[str, Any]], gokart_lock_url: Any, monkeypatch: pytest.MonkeyPatch):
+    def test_db_tls_and_password_from_the_url_reach_redis(
+        self, recorded_kwargs: list[dict[str, Any]], lock_config: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setenv('GOKART_REDIS_PASSWORD', 'secret-value')
-        gokart_lock_url('rediss://lock-host:6380/4')
+        lock_config(url='rediss://lock-host:6380/4')
         make_run_lock(_LockedTask(should_lock_run=True))
         assert recorded_kwargs == [{'host': 'lock-host', 'port': 6380, 'db': 4, 'ssl': True, 'password': 'secret-value'}]
-
-    def test_password_is_not_sent_to_a_task_level_host(self, recorded_kwargs: list[dict[str, Any]], gokart_lock_url: Any, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setenv('GOKART_REDIS_PASSWORD', 'secret-value')
-        gokart_lock_url('rediss://lock-host:6380/4')
-        make_run_lock(_make_task())
-        assert recorded_kwargs == [{'host': '0.0.0.0', 'port': 12345}]
 
 
 def _patch_redis_recording_close(server: fakeredis.FakeServer, close_mocks: list[MagicMock]):
@@ -106,8 +79,8 @@ def _patch_redis_recording_close(server: fakeredis.FakeServer, close_mocks: list
 
 
 class TestRedisRunLock:
-    def test_try_acquire_and_release(self, server: fakeredis.FakeServer):
-        task = _make_task()
+    def test_try_acquire_and_release(self, server: fakeredis.FakeServer, lock_config: Callable[..., None]):
+        task = _make_task(lock_config)
         key = make_task_lock_params_for_run(task_self=task).redis_key
         lock = make_run_lock(task)
         assert lock is not None
@@ -118,8 +91,8 @@ class TestRedisRunLock:
         lock.release()
         assert not fakeredis.FakeRedis(server=server).exists(key)
 
-    def test_try_acquire_returns_false_when_lock_is_held_by_another(self, server: fakeredis.FakeServer):
-        task = _make_task()
+    def test_try_acquire_returns_false_when_lock_is_held_by_another(self, server: fakeredis.FakeServer, lock_config: Callable[..., None]):
+        task = _make_task(lock_config)
         key = make_task_lock_params_for_run(task_self=task).redis_key
         other = Lock(fakeredis.FakeRedis(server=server), name=key, timeout=180, thread_local=False)
         assert other.acquire(blocking=False)
@@ -128,8 +101,8 @@ class TestRedisRunLock:
         assert lock is not None
         assert not lock.try_acquire()
 
-    def test_release_does_not_raise_when_lock_is_already_expired(self, server: fakeredis.FakeServer):
-        task = _make_task()
+    def test_release_does_not_raise_when_lock_is_already_expired(self, server: fakeredis.FakeServer, lock_config: Callable[..., None]):
+        task = _make_task(lock_config)
         key = make_task_lock_params_for_run(task_self=task).redis_key
         lock = make_run_lock(task)
         assert lock is not None
@@ -139,10 +112,10 @@ class TestRedisRunLock:
         lock.release()
 
     @pytest.mark.parametrize('expired', [pytest.param(False, id='held'), pytest.param(True, id='already expired')])
-    def test_release_closes_redis_client(self, expired: bool):
+    def test_release_closes_redis_client(self, expired: bool, lock_config: Callable[..., None]):
         server = fakeredis.FakeServer()
         close_mocks: list[MagicMock] = []
-        task = _make_task()
+        task = _make_task(lock_config)
         with _patch_redis_recording_close(server, close_mocks):
             lock = make_run_lock(task)
         assert lock is not None
@@ -155,8 +128,8 @@ class TestRedisRunLock:
         assert len(close_mocks) == 1
         close_mocks[0].assert_called_once()
 
-    def test_extend_resets_ttl(self, server: fakeredis.FakeServer):
-        task = _make_task(redis_timeout=100)
+    def test_extend_resets_ttl(self, server: fakeredis.FakeServer, lock_config: Callable[..., None]):
+        task = _make_task(lock_config, timeout=100)
         key = make_task_lock_params_for_run(task_self=task).redis_key
         lock = make_run_lock(task)
         assert lock is not None
@@ -235,17 +208,38 @@ class TestRunLockHeartbeatStop:
             lock.unblock.set()
 
 
+@pytest.fixture
+def developer_gokart_lock_section() -> Iterator[None]:
+    """A [gokart_lock] section that a developer's luigi.cfg already has; the tests must leave it as it was.
+
+    It must be set up before lock_config saves the section, so a test that requests it gets gs_url / s3_url with request.getfixturevalue.
+    """
+    config = luigi.configuration.get_config()
+    # the real luigi.cfg of whoever runs the tests may already have the section
+    original = dict(config.items('gokart_lock', raw=True)) if config.has_section('gokart_lock') else None
+    config.remove_section('gokart_lock')
+    config.add_section('gokart_lock')
+    config.set('gokart_lock', 'skew_margin', '5')
+    yield
+    left = dict(config.items('gokart_lock', raw=True)) if config.has_section('gokart_lock') else None
+    # restore before asserting, so that a failure does not leak the section into later tests
+    config.remove_section('gokart_lock')
+    if original is not None:
+        config.add_section('gokart_lock')
+        for name, value in original.items():
+            config.set('gokart_lock', name, value)
+    assert left == {'skew_margin': '5'}
+
+
 class TestMakeRunLockWithGcsUrl:
     @pytest.fixture
-    def gs_url(self, gcs_bucket: str) -> Iterator[None]:
-        import luigi.configuration
+    def gs_url(self, gcs_bucket: str, lock_config: Callable[..., None]) -> None:
+        lock_config(url=f'gs://{gcs_bucket}/locks')
 
-        config = luigi.configuration.get_config()
-        config.add_section('gokart_lock')
-        config.set('gokart_lock', 'url', f'gs://{gcs_bucket}/locks')
-        # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
-        yield
-        config.remove_section('gokart_lock')
+    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, request: pytest.FixtureRequest):
+        # requested here rather than as an argument, so that gs_url comes after the developer's section
+        request.getfixturevalue('gs_url')
+        assert isinstance(make_run_lock(_LockedTask(should_lock_run=True)), ObjectStorageRunLock)
 
     def test_gs_url_returns_an_object_storage_lock(self, gs_url: None):
         lock = make_run_lock(_LockedTask(should_lock_run=True))
@@ -274,29 +268,26 @@ class TestMakeRunLockWithGcsUrl:
             make_run_lock(_LockedTask(should_lock_run=True))
         create.assert_not_called()
 
-    def test_explicit_task_level_redis_settings_still_win(self, gs_url: None, server: fakeredis.FakeServer):
-        assert isinstance(make_run_lock(_make_task()), RedisRunLock)
-
 
 class TestMakeRunLockWithS3Url:
     @pytest.fixture
-    def s3_url(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    def s3_url(self, monkeypatch: pytest.MonkeyPatch, lock_config: Callable[..., None]) -> Iterator[Any]:
         import boto3
-        import luigi.configuration
         from moto import mock_aws
 
         monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'testing')
         monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'testing')
         monkeypatch.setenv('AWS_DEFAULT_REGION', 'us-east-1')
-        config = luigi.configuration.get_config()
-        config.add_section('gokart_lock')
-        config.set('gokart_lock', 'url', 's3://lock-bucket/locks')
-        # gokart_lock() is cached by luigi; conftest's _clear_luigi_instance_cache keeps it empty until the test body builds it
+        lock_config(url='s3://lock-bucket/locks')
         with mock_aws():
             client = boto3.client('s3', region_name='us-east-1')
             client.create_bucket(Bucket='lock-bucket')
             yield client
-        config.remove_section('gokart_lock')
+
+    def test_works_with_a_gokart_lock_section_from_luigi_cfg(self, developer_gokart_lock_section: None, request: pytest.FixtureRequest):
+        # requested here rather than as an argument, so that s3_url comes after the developer's section
+        request.getfixturevalue('s3_url')
+        assert isinstance(make_run_lock(_LockedTask(should_lock_run=True)), ObjectStorageRunLock)
 
     def test_s3_url_returns_an_object_storage_lock_backed_by_s3(self, s3_url: Any):
         task = _LockedTask(should_lock_run=True)
