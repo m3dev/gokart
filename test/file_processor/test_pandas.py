@@ -260,4 +260,5 @@ class TestFeatherFileProcessorDoesNotMutateInput:
         finally:
             tracemalloc.stop()
 
-        assert peak < df.memory_usage(deep=True).sum() / 4
+        # Without a deep copy the peak is ~8MB (materialized RangeIndex) and with one it is 40MB+, so half the size sits between them with margin on both sides.
+        assert peak < df.memory_usage(deep=True).sum() / 2
