@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -122,12 +123,19 @@ class TestCsvFileProcessorWithPolars:
             assert isinstance(loaded_df, pl.DataFrame)
             assert loaded_df.equals(df)
 
-    def test_error_when_polars_not_available_for_load(self):
-        """Test error message when polars is requested but a polars operation fails"""
-        # This test is a bit tricky since polars IS installed in this test class
-        # We'll just verify the processor accepts the parameter
+    def test_dataframe_type_polars_loads_polars_dataframe(self):
+        """dataframe_type='polars' selects the polars backend"""
+        df = pl.DataFrame({'a': [1, 2, 3], 'b': [4, 5, 6]})
         processor = CsvFileProcessor(dataframe_type='polars')
-        assert processor._dataframe_type == 'polars'
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            local_target = LocalTarget(path=os.path.join(temp_dir, 'test.csv'), format=processor.format())
+            with local_target.open('w') as f:
+                processor.dump(df, f)
+            with local_target.open('r') as f:
+                loaded_df = processor.load(f)
+
+        assert isinstance(loaded_df, pl.DataFrame)
 
 
 @pytest.mark.skipif(not _has_polars, reason='polars not installed')
