@@ -47,13 +47,13 @@ def config_option() -> Iterator[Callable[[str, str, str], None]]:
 
 
 class TestRemovedRedisOptionsInConfig:
-    """Options left in a config file would otherwise be ignored silently, and the run lock would no longer be taken."""
+    """Options left in a config file would otherwise be ignored silently, and the run lock would move to `url` of [gokart_lock]."""
 
     @pytest.mark.parametrize('name', ['redis_host', 'redis_port', 'redis_timeout'])
     def test_an_option_in_the_task_on_kart_section_is_rejected(self, config_option: Callable[[str, str, str], None], name: str):
         config_option('TaskOnKart', name, '1')
         with pytest.raises(ValueError, match=rf'{name} of \[TaskOnKart\] was removed in gokart 2\.0\.0.*\[gokart_lock\]'):
-            _Task()
+            _Task(should_lock_run=True)
 
     def test_an_option_in_the_section_of_the_task_is_rejected(self, config_option: Callable[[str, str, str], None]):
         family = _Task.get_task_family()
@@ -62,7 +62,7 @@ class TestRemovedRedisOptionsInConfig:
             # luigi warns that the option is not consumed by the task
             warnings.simplefilter('ignore')
             with pytest.raises(ValueError, match=rf'redis_host of \[{family}\] was removed in gokart 2\.0\.0'):
-                _Task()
+                _Task(should_lock_run=True)
 
     def test_a_dash_style_option_is_rejected(self, config_option: Callable[[str, str, str], None]):
         config_option('TaskOnKart', 'redis-port', '6379')
@@ -70,16 +70,23 @@ class TestRemovedRedisOptionsInConfig:
             # luigi warns that dash-style options are deprecated
             warnings.simplefilter('ignore')
             with pytest.raises(ValueError, match=r'redis_port of \[TaskOnKart\]'):
-                _Task()
+                _Task(should_lock_run=True)
 
-    def test_a_task_without_the_options_is_created(self, config_option: Callable[[str, str, str], None]):
-        config_option('TaskOnKart', 'fail_on_empty_dump', 'false')
+    def test_a_task_without_should_lock_run_is_not_rejected(self, config_option: Callable[[str, str, str], None]):
+        # Only the run lock used the options after the dump, load and remove locks were removed.
+        config_option('TaskOnKart', 'redis_host', 'localhost')
         _Task()
 
-    def test_a_parameter_of_the_task_with_the_same_name_is_not_rejected(self, config_option: Callable[[str, str, str], None]):
+    def test_a_task_with_should_lock_run_and_other_options_is_created(self, config_option: Callable[[str, str, str], None], lock_config: Any):
+        lock_config(url='gs://my-bucket/locks')
+        config_option('TaskOnKart', 'fail_on_empty_dump', 'false')
+        _Task(should_lock_run=True)
+
+    def test_a_parameter_of_the_task_with_the_same_name_is_not_rejected(self, config_option: Callable[[str, str, str], None], lock_config: Any):
         # Since gokart 2.0.0 the names are free, so a task may declare e.g. the host of the Redis it writes to.
+        lock_config(url='redis://localhost:6379')
         config_option(_TaskWithRedisHost.get_task_family(), 'redis_host', 'cache.example.com')
-        assert _TaskWithRedisHost().redis_host == 'cache.example.com'  # pyright: ignore[reportCallIssue]
+        assert _TaskWithRedisHost(should_lock_run=True).redis_host == 'cache.example.com'  # pyright: ignore[reportCallIssue]
 
 
 class _TaskWithRedisHost(gokart.TaskOnKart[Any]):

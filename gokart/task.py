@@ -181,11 +181,12 @@ class TaskOnKart(luigi.Task, Generic[T]):
         # However, @lru_cache cannot be used as a decorator because luigi.Task employs metaclass tricks.
         self._cache_to_str_params()
 
-        # [TaskOnKart] is read by _add_configuration and the section of the task by luigi, so both used to set redis_*.
-        check_removed_task_lock_options(('TaskOnKart', self.get_task_family()), cast(dict[str, Any], cast(Any, self).param_kwargs))
         # Resolved here, so that an unsupported `url` fails at construction; the run lock reads the result.
         self._lock_settings = resolve_redis_lock_settings()
         if self.should_lock_run:
+            # Only the run lock still used redis_* after the dump, load and remove locks were removed, so other tasks are not checked.
+            # [TaskOnKart] is read by _add_configuration and the section of the task by luigi, so both used to set redis_*.
+            check_removed_task_lock_options(('TaskOnKart', self.get_task_family()), cast(dict[str, Any], cast(Any, self).param_kwargs))
             assert self._has_redis_lock() or uses_object_storage_lock(), (
                 'A lock backend must be set when should_lock_run is True. Set `url` in the [gokart_lock] section.'
             )

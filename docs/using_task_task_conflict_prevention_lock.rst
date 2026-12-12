@@ -55,7 +55,7 @@ How to use
 
     The ``redis_host``, ``redis_port`` and ``redis_timeout`` parameters of gokart.TaskOnKart were removed in gokart 2.0.0 (`#685 <https://github.com/m3dev/gokart/issues/685>`_).
     Use ``url`` and ``timeout`` of ``[gokart_lock]`` instead; on the command line, ``--redis-host=localhost --redis-port=6379`` becomes ``--gokart-lock-url=redis://localhost:6379``.
-    If a config file still sets them in the ``[TaskOnKart]`` section or the section of a task, creating the task raises ``ValueError``.
+    If a config file still sets them in the ``[TaskOnKart]`` section or the section of a task, creating a task with ``should_lock_run=True`` raises ``ValueError``; other tasks ignore them, so remove them if you do not use the run lock.
 
 3. Set ``should_lock_run`` of the tasks that should not run on several nodes at once.
 
