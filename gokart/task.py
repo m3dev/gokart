@@ -20,6 +20,7 @@ from luigi.parameter import ParameterVisibility
 
 from gokart._gcs import needs_task_state_labels
 from gokart._pandas import is_pandas_data_frame
+from gokart._supplementary_logs import MODULE_VERSIONS, PROCESSING_TIME, RANDOM_SEED, TASK_LOG, TASK_PARAMS, SupplementaryLogs
 from gokart.conflict_prevention_lock.lock_config import (
     check_object_storage_lock_settings,
     check_redis_lock_settings,
@@ -179,7 +180,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         self._rerun_state = self.rerun
         # Set by the gokart worker while it holds the run lock of this task.
         self._run_lock_held = False
-        self._has_only_in_memory_outputs_cache: bool | None = None
+        self._supplementary_logs = SupplementaryLogs(self)
 
         # Cache to_str_params to avoid slow task creation in a deep task tree.
         # For example, gokart.build(RecursiveTask(dep=RecursiveTask(dep=RecursiveTask(dep=HelloWorldTask())))) results in O(n^2) calls to to_str_params.
@@ -568,40 +569,36 @@ class TaskOnKart(luigi.Task, Generic[T]):
         return params_str
 
     def _has_only_in_memory_outputs(self) -> bool:
-        if self._has_only_in_memory_outputs_cache is None:
-            outputs = flatten(self.output())
-            self._has_only_in_memory_outputs_cache = bool(outputs) and not any(map(is_persistent_target, outputs))
-        return self._has_only_in_memory_outputs_cache
+        return self._supplementary_logs.has_only_in_memory_outputs()
 
     def _should_dump_supplementary_log_files(self) -> bool:
-        # WHY: in-memory outputs are meant to avoid I/O to the workspace, so the log files of such tasks are not dumped either.
-        return self.should_dump_supplementary_log_files and not self._has_only_in_memory_outputs()
+        return self._supplementary_logs.should_dump()
+
+    def _dump_supplementary_log(self, obj: Any, target: TargetOnKart) -> None:
+        if self._should_dump_supplementary_log_files():
+            self.dump(obj, target)
+
+    def _load_supplementary_log(self, target: TargetOnKart, default: Any) -> Any:
+        return self.load(target) if target.exists() else default
 
     def _get_task_log_target(self):
-        return self.make_target(f'log/task_log/{type(self).__name__}.pkl')
+        return self._supplementary_logs.target(TASK_LOG)
 
     def get_task_log(self) -> dict[str, Any]:
-        target = self._get_task_log_target()
         if self.task_log:
             return self.task_log
-        if target.exists():
-            return cast(dict[Any, Any], self.load(target))
-        return {}
+        return cast(dict[Any, Any], self._load_supplementary_log(self._get_task_log_target(), {}))
 
     @_event_handler(luigi.Event.SUCCESS)
     def _dump_task_log(self):
         self.task_log['file_path'] = [target_path(target) for target in flatten(self.output())]
-        if self._should_dump_supplementary_log_files():
-            self.dump(self.task_log, self._get_task_log_target())
+        self._dump_supplementary_log(self.task_log, self._get_task_log_target())
 
     def _get_task_params_target(self):
-        return self.make_target(f'log/task_params/{type(self).__name__}.pkl')
+        return self._supplementary_logs.target(TASK_PARAMS)
 
     def get_task_params(self) -> dict[str, Any]:
-        target = self._get_task_params_target()
-        if target.exists():
-            return cast(dict[Any, Any], self.load(target))
-        return {}
+        return cast(dict[Any, Any], self._load_supplementary_log(self._get_task_params_target(), {}))
 
     @_event_handler(luigi.Event.START)
     def _set_random_seed(self):
@@ -613,7 +610,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
                 self.dump({'seed': random_seed, 'seed_methods': seed_methods}, self._get_random_seeds_target())
 
     def _get_random_seeds_target(self):
-        return self.make_target(f'log/random_seed/{type(self).__name__}.pkl')
+        return self._supplementary_logs.target(RANDOM_SEED)
 
     @staticmethod
     def try_set_seed(methods: list[str], random_seed: int) -> list[str]:
@@ -639,22 +636,17 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     @_event_handler(luigi.Event.START)
     def _dump_task_params(self):
-        if self._should_dump_supplementary_log_files():
-            self.dump(self.to_str_params(only_significant=True), self._get_task_params_target())
+        self._dump_supplementary_log(self.to_str_params(only_significant=True), self._get_task_params_target())
 
     def _get_processing_time_target(self):
-        return self.make_target(f'log/processing_time/{type(self).__name__}.pkl')
+        return self._supplementary_logs.target(PROCESSING_TIME)
 
     def get_processing_time(self) -> str:
-        target = self._get_processing_time_target()
-        if target.exists():
-            return cast(str, self.load(target))
-        return 'unknown'
+        return cast(str, self._load_supplementary_log(self._get_processing_time_target(), 'unknown'))
 
     @_event_handler(luigi.Event.PROCESSING_TIME)
     def _dump_processing_time(self, processing_time: float) -> None:
-        if self._should_dump_supplementary_log_files():
-            self.dump(processing_time, self._get_processing_time_target())
+        self._dump_supplementary_log(processing_time, self._get_processing_time_target())
 
     @classmethod
     def restore(cls, unique_id: str) -> Self:
@@ -667,11 +659,10 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     @_event_handler(luigi.Event.START)
     def _dump_module_versions(self):
-        if self._should_dump_supplementary_log_files():
-            self.dump(self._get_module_versions(), self._get_module_versions_target())
+        self._dump_supplementary_log(self._get_module_versions(), self._get_module_versions_target())
 
     def _get_module_versions_target(self):
-        return self.make_target(f'log/module_versions/{type(self).__name__}.txt')
+        return self._supplementary_logs.target(MODULE_VERSIONS)
 
     def _get_module_versions(self) -> str:
         module_versions: list[str] = []
