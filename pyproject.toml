@@ -13,9 +13,7 @@ readme = "README.md"
 requires-python = ">=3.11, <4"
 dependencies = [
   "luigi>=3.8.1",  # 3.8.1+ required for ConfigPath TypedDict and OptionalParameterMixin generics
-  "pandas>=3",
   "numpy",
-  "pyarrow",
   "APScheduler",
   "dill",
   "tenacity",
@@ -35,7 +33,6 @@ dynamic = ["version"]
 s3 = ["boto3", "botocore>=1.35.69"]
 gcs = ["google-cloud-storage>=2.18.2"]
 redis = ["redis"]
-# pandas is still a required dependency; the extra is added first so that users can depend on gokart[pandas] before it becomes optional (#674).
 pandas = ["pandas>=3", "pyarrow"]
 all = ["gokart[s3]", "gokart[gcs]", "gokart[redis]", "gokart[pandas]"]
 polars = ["polars>=1.7.1"]
@@ -47,6 +44,7 @@ Documentation = "https://gokart.readthedocs.io/en/latest/"
 
 [dependency-groups]
 test = [
+  "gokart[pandas]", # most tests use pandas, which gokart itself no longer requires
   "boto3",
   "google-cloud-storage",
   "gcp-storage-emulator",
@@ -63,6 +61,14 @@ test = [
   "testfixtures",
   "boto3-stubs[s3]>=1.43.126",
   "pandas-stubs>=3.1.0.261029",
+]
+
+# for the without-pandas tox env, which checks that gokart works when only its required dependencies are installed
+test-without-pandas = [
+  "packaging", # for test_without_pandas.py, which reads the requirements of gokart
+  "polars>=1.7.1",
+  "pytest",
+  "pytest-xdist",
 ]
 
 lint = [
@@ -155,7 +161,7 @@ testpaths = ["test"]
 addopts = "-n auto -v"
 
 [tool.tox]
-env_list = ["py311", "py312", "py313", "py314", "ruff", "pyright"]
+env_list = ["py311", "py312", "py313", "py314", "without-pandas", "ruff", "pyright"]
 
 [tool.tox.env_run_base]
 runner = "uv-venv-lock-runner"
@@ -163,6 +169,13 @@ dependency_groups = ["test"]
 commands = [
   ["{env_python}", "-m", "pytest", "--cov=gokart", "--cov-report=xml", "-vv", { replace = "posargs", extend = true }],
   ["{env_python}", "-m", "coverage", "report", "--fail-under=80", "--show-missing"],
+]
+
+[tool.tox.env.without-pandas]
+dependency_groups = ["test-without-pandas"]
+commands = [
+  ["{env_python}", "-c", "import importlib.util; missing = [m for m in ('pandas', 'pyarrow') if importlib.util.find_spec(m) is None]; assert missing == ['pandas', 'pyarrow'], missing"],
+  ["{env_python}", "-m", "pytest", "test/test_without_pandas.py", { replace = "posargs", extend = true }],
 ]
 
 [tool.tox.env.ruff]
