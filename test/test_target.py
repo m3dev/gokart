@@ -1,4 +1,3 @@
-import io
 import json
 import logging
 import os
@@ -17,7 +16,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
-from matplotlib import pyplot
 from moto import mock_aws
 
 from gokart.file_processor import make_file_processor
@@ -102,16 +100,14 @@ class LocalTargetTest(unittest.TestCase):
         np.testing.assert_almost_equal(obj, loaded)
 
     def test_save_and_load_figure(self):
-        figure_binary = io.BytesIO()
-        pd.DataFrame({'x': range(10), 'y': range(10)}).plot.scatter(x='x', y='y')
-        pyplot.savefig(figure_binary)
-        figure_binary.seek(0)
+        # BinaryFileProcessor stores bytes as they are, e.g. a figure rendered by matplotlib, so any payload will do.
+        figure_binary = bytes(range(256)) * 8
         file_path = os.path.join(self.temporary_directory, 'test.png')
         target = make_target(file_path=file_path, unique_id=None)
-        target.dump(figure_binary.read())
+        target.dump(figure_binary)
 
         loaded = target.load()
-        self.assertGreater(len(loaded), 1000)  # any binary
+        self.assertEqual(loaded, figure_binary)
 
     def test_save_and_load_csv(self):
         obj = pd.DataFrame({'a': [1, 2], 'b': [3, 4]})

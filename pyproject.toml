@@ -48,7 +48,6 @@ test = [
   "gcp-storage-emulator>=2026.7.18",
   "fakeredis>=2.41.0", # redis-py 8.2 needs fakeredis>=2.41.0 (2.40.0 fails to create the client)
   "lupa>=2.1",
-  "matplotlib>=3.6.0",
   "moto>=5.1.22", # for use mock_aws api
   "pyright[nodejs]>=1.1.414", # for test_pyright.py and test_serializable_parameter.py, which type-check code with pyright
   "polars>=1.7.1",
