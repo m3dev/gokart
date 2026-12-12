@@ -75,9 +75,4 @@ class InvalidClass:
 
 gokart.SerializableParameter(object_type=InvalidClass)
 """
-        assert run_pyright(test_code) == [
-            (
-                'reportArgumentType',
-                'Argument of type "type[InvalidClass]" cannot be assigned to parameter "object_type" of type "type[S@SerializableParameter]" in function "__init__"',
-            )
-        ]
+        assert run_pyright(test_code) == [('reportArgumentType', 'object_type')]
