@@ -61,7 +61,8 @@ class RunTest(unittest.TestCase):
         tree_info = gokart.tree_info(mode='simple', output_path='tree.txt')
         with self.assertRaises(SystemExit):
             gokart.run()
-        self.assertTrue(gokart.make_tree_info(_DummyTask(param='test')), tree_info.output().load())
+        # WHY: a .txt target loads back as a list of lines.
+        self.assertEqual(gokart.make_task_info_as_tree_str(_DummyTask(param='test')).split('\n'), tree_info.output().load())
 
 
 if __name__ == '__main__':
