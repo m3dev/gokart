@@ -164,7 +164,7 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
         case TaskDumpConfig(mode=TaskDumpMode.NONE, output_type=TaskDumpOutputType.NONE):
             pass
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.PRINT):
-            tree = gokart.make_tree_info(task)
+            tree = gokart.tree.task_info.make_task_info_as_tree_str(task)
             logger.info(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.PRINT):
             table = gokart.tree.task_info.make_task_info_as_table(task)
@@ -173,7 +173,7 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
             output.seek(0)
             logger.info(output.read())
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP):
-            tree = gokart.make_tree_info(task)
+            tree = gokart.tree.task_info.make_task_info_as_tree_str(task)
             gokart.TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP):
             table = gokart.tree.task_info.make_task_info_as_table(task)

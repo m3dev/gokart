@@ -212,6 +212,17 @@ class ProcessTaskInfoTest(unittest.TestCase):
                 handler.close()
                 self.assertIn(member=str(task.make_unique_id()), container=log_stream.getvalue())
 
+    @patch('luigi.LocalTarget', new=lambda path, **kwargs: luigi.mock.MockTarget(path, **kwargs))
+    def test_process_task_info_dump_tree(self):
+        luigi.mock.MockFileSystem().clear()
+        task = _DummyTask(param='test')
+
+        process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP))
+
+        dumped = gokart.TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').load()
+        # WHY: a .txt target loads back as a list of lines.
+        self.assertEqual(gokart.make_task_info_as_tree_str(task).split('\n'), dumped)
+
 
 class _FailThreeTimesAndSuccessTask(gokart.TaskOnKart[Any]):
     def __init__(self, *args, **kwargs):
