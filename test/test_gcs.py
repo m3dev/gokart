@@ -1,6 +1,6 @@
 import os
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime
 from unittest.mock import patch
 
@@ -12,6 +12,7 @@ from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
 from google.cloud.storage import transfer_manager  # pyright: ignore[reportMissingTypeStubs]
 
 from gokart._gcs import GCSClient, GCSTarget, _multipart_chunk_size
+from test.util import LuigiConfig
 
 
 def _upload(bucket: str, key: str, data: bytes) -> None:
@@ -19,16 +20,8 @@ def _upload(bucket: str, key: str, data: bytes) -> None:
 
 
 @pytest.fixture
-def gcs_config_section() -> Iterator[Callable[..., None]]:
-    config = luigi.configuration.get_config()
-    config.add_section('GCSConfig')
-
-    def _set(**values: str) -> None:
-        for name, value in values.items():
-            config.set('GCSConfig', name, value)
-
-    yield _set
-    config.remove_section('GCSConfig')
+def gcs_config_section(luigi_config: LuigiConfig) -> Callable[..., None]:
+    return luigi_config.section('GCSConfig')
 
 
 class TestGCSClient:
