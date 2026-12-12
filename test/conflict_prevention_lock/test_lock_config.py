@@ -141,6 +141,8 @@ class TestParseLockUrl:
 
 
 class TestResolveRedisLockSettings:
+    # lock_config empties [gokart_lock], which the developer's luigi.cfg may set.
+    @pytest.mark.usefixtures('lock_config')
     def test_nothing_configured_disables_the_lock(self):
         settings = resolve_redis_lock_settings()
         assert (settings.host, settings.port, settings.timeout) == (None, None, 180)
@@ -174,6 +176,8 @@ class TestTaskIntegration:
         params = make_task_lock_params_for_run(task_self=_Task(should_lock_run=True))
         assert (params.redis_host, params.redis_port, params.redis_timeout, params.should_task_lock) == ('lock-host', 6380, 60, True)
 
+    # lock_config empties [gokart_lock], which the developer's luigi.cfg may set.
+    @pytest.mark.usefixtures('lock_config')
     def test_should_lock_run_without_any_backend_fails(self):
         with pytest.raises(AssertionError, match='gokart_lock'):
             _Task(should_lock_run=True)
