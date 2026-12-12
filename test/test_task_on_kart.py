@@ -908,5 +908,11 @@ class TestMisuseRaisesAnExceptionRatherThanAnAssert:
             _TaskWithNonTargetOutput().dump(1, 'a')
 
 
+def test_empty_dump_error_is_a_value_error_rather_than_an_assertion_error():
+    # An empty DataFrame is a value that dump() does not accept with fail_on_empty_dump=True.
+    assert issubclass(EmptyDumpError, ValueError)
+    assert not issubclass(EmptyDumpError, AssertionError)
+
+
 if __name__ == '__main__':
     unittest.main()
