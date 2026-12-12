@@ -2,32 +2,23 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import shutil
 import tempfile
-import warnings
 from abc import abstractmethod
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
-from glob import glob
 from logging import getLogger
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import luigi
 
 from gokart._gcs import GCSTarget, build_task_state_labels, needs_task_state_labels
-from gokart._pandas import import_pandas
-from gokart.conflict_prevention_lock.task_lock import TaskLockParams, make_task_lock_params
-from gokart.conflict_prevention_lock.task_lock_wrappers import wrap_dump_with_lock, wrap_load_with_lock, wrap_remove_with_lock
 from gokart.file_processor import FileProcessor, make_file_processor
 from gokart.object_storage import ObjectStorage
 from gokart.required_task_output import RequiredTaskOutput
 from gokart.utils import FlattenableItems
 from gokart.zip_client_util import make_zip_client
-
-if TYPE_CHECKING:
-    import pandas as pd
 
 logger = getLogger(__name__)
 
@@ -38,29 +29,22 @@ class TargetOnKart(luigi.Target):
         return self._exists()
 
     def load(self) -> Any:
-        return wrap_load_with_lock(func=self._load, task_lock_params=self._get_task_lock_params())()
+        return self._load()
 
+    # Keyword-only, because the second positional argument used to be lock_at_dump, which would otherwise be taken as task_params silently.
     def dump(
         self,
         obj: Any,
-        lock_at_dump: bool = True,
+        *,
         task_params: dict[str, str] | None = None,
         custom_labels: dict[str, str] | None = None,
         required_task_outputs: FlattenableItems[RequiredTaskOutput] | None = None,
     ) -> None:
-        if lock_at_dump:
-            wrap_dump_with_lock(func=self._dump, task_lock_params=self._get_task_lock_params(), exist_check=self.exists)(
-                obj=obj,
-                task_params=task_params,
-                custom_labels=custom_labels,
-                required_task_outputs=required_task_outputs,
-            )
-        else:
-            self._dump(obj=obj, task_params=task_params, custom_labels=custom_labels, required_task_outputs=required_task_outputs)
+        self._dump(obj=obj, task_params=task_params, custom_labels=custom_labels, required_task_outputs=required_task_outputs)
 
     def remove(self) -> None:
         if self.exists():
-            wrap_remove_with_lock(self._remove, task_lock_params=self._get_task_lock_params())()
+            self._remove()
 
     def last_modification_time(self) -> datetime:
         return self._last_modification_time()
@@ -78,10 +62,6 @@ class TargetOnKart(luigi.Target):
 
     @abstractmethod
     def _exists(self) -> bool:
-        pass
-
-    @abstractmethod
-    def _get_task_lock_params(self) -> TaskLockParams:
         pass
 
     @abstractmethod
@@ -116,17 +96,12 @@ class SingleFileTarget(TargetOnKart):
         self,
         target: luigi.target.FileSystemTarget,
         processor: FileProcessor,
-        task_lock_params: TaskLockParams,
     ) -> None:
         self._target = target
         self._processor = processor
-        self._task_lock_params = task_lock_params
 
     def _exists(self) -> bool:
         return cast(bool, self._target.exists())
-
-    def _get_task_lock_params(self) -> TaskLockParams:
-        return self._task_lock_params
 
     def _load(self) -> Any:
         # luigi.target.FileSystemTarget.open() has no annotation and its body is `pass`, so pyright infers its return type as None.
@@ -170,19 +145,14 @@ class ModelTarget(TargetOnKart):
         temporary_directory: str,
         load_function: Any,
         save_function: Any,
-        task_lock_params: TaskLockParams,
     ) -> None:
         self._zip_client = make_zip_client(file_path, temporary_directory)
         self._temporary_directory = temporary_directory
         self._save_function = save_function
         self._load_function = load_function
-        self._task_lock_params = task_lock_params
 
     def _exists(self) -> bool:
         return self._zip_client.exists()
-
-    def _get_task_lock_params(self) -> TaskLockParams:
-        return self._task_lock_params
 
     def _load(self) -> Any:
         with self._make_working_directory() as working_directory:
@@ -242,87 +212,6 @@ class ModelTarget(TargetOnKart):
             shutil.rmtree(call_directory, ignore_errors=True)
 
 
-_LARGE_DATA_FRAME_CHUNK_PATTERN = re.compile(r'data_(\d+)\.pkl')
-
-
-class _LargeDataFrameProcessor:
-    def __init__(self, max_byte: int):
-        # WHY: checked here, so that a missing pandas is reported when the target is created, not when a task dumps its output after run().
-        import_pandas()
-        self.max_byte = int(max_byte)
-        if self.max_byte <= 0:
-            raise ValueError(f'max_byte must be positive, got {max_byte}')
-
-    def save(self, df: pd.DataFrame, file_path: str) -> None:
-        dir_path = os.path.dirname(file_path)
-        os.makedirs(dir_path, exist_ok=True)
-
-        # load concatenates every data_*.pkl, so chunks left by an earlier, larger save would be mixed into this one.
-        for _, stale_path in self._chunk_paths(dir_path):
-            os.remove(stale_path)
-
-        if df.empty:
-            df.to_pickle(os.path.join(dir_path, 'data_0.pkl'))
-            return
-
-        # df.values would copy the whole frame just to read its size, and counts only pointers for object columns.
-        # deep=True overestimates plain str objects (per-object header, shared objects counted once per cell) but does
-        # not look inside containers, so chunks of object columns can be smaller or larger than max_byte.
-        # Capping at the row count avoids empty chunks.
-        n_rows = df.shape[0]
-        total_bytes = int(df.memory_usage(index=False, deep=True).sum())
-        split_size = min(total_bytes // self.max_byte + 1, n_rows)
-        logger.info(f'saving a large pdDataFrame with split_size={split_size}')
-        # Same boundaries as np.array_split: the first n_rows % split_size chunks get one extra row.
-        base, extra = divmod(n_rows, split_size)
-        start = 0
-        for i in range(split_size):
-            stop = start + base + (1 if i < extra else 0)
-            df.iloc[start:stop].to_pickle(os.path.join(dir_path, f'data_{i}.pkl'))
-            start = stop
-
-    @staticmethod
-    def _chunk_paths(dir_path: str) -> list[tuple[int, str]]:
-        # glob returns files in arbitrary order, and lexicographic order puts data_10 before data_2, so sort by chunk index.
-        chunks: list[tuple[int, str]] = []
-        for fp in glob(os.path.join(dir_path, 'data_*.pkl')):
-            m = _LARGE_DATA_FRAME_CHUNK_PATTERN.fullmatch(os.path.basename(fp))
-            if m is not None:
-                chunks.append((int(m.group(1)), fp))
-        return sorted(chunks)
-
-    @staticmethod
-    def load(file_path: str) -> pd.DataFrame:
-        pd = import_pandas()
-        dir_path = os.path.dirname(file_path)
-        return cast(pd.DataFrame, pd.concat([pd.read_pickle(fp) for _, fp in _LargeDataFrameProcessor._chunk_paths(dir_path)]))
-
-
-class LargeDataFrameProcessor(_LargeDataFrameProcessor):
-    """Save a DataFrame as several pickle files, and load them back into one DataFrame.
-
-    .. warning::
-        ``LargeDataFrameProcessor`` is deprecated and will be removed in gokart 2.0.0.
-        Dump the DataFrame to a single pickle file instead, e.g. with ``TaskOnKart.make_target('data.pkl')``.
-    """
-
-    _DEPRECATION_MESSAGE = (
-        'LargeDataFrameProcessor is deprecated and will be removed in gokart 2.0.0. '
-        "Dump the DataFrame to a single pickle file instead, e.g. with TaskOnKart.make_target('data.pkl')."
-    )
-
-    def __init__(self, max_byte: int):
-        # FutureWarning, because DeprecationWarning is hidden by default outside __main__, where tasks are usually defined.
-        warnings.warn(self._DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
-        super().__init__(max_byte)
-
-    @staticmethod
-    def load(file_path: str) -> pd.DataFrame:
-        # WHY: load is a staticmethod, so code that only reads old outputs, e.g. load_function=LargeDataFrameProcessor.load, never runs __init__.
-        warnings.warn(LargeDataFrameProcessor._DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
-        return _LargeDataFrameProcessor.load(file_path)
-
-
 def is_persistent_target(target: luigi.Target) -> bool:
     """TargetOnKart.is_persistent() that also accepts plain luigi targets, which output() may return despite its annotation."""
     return not isinstance(target, TargetOnKart) or target.is_persistent()
@@ -369,14 +258,14 @@ def make_target(
     file_path: str,
     unique_id: str | None = None,
     processor: FileProcessor | None = None,
-    task_lock_params: TaskLockParams | None = None,
+    # Keyword-only, because the fourth positional argument used to be task_lock_params, which would otherwise be taken as store_index_in_feather silently.
+    *,
     store_index_in_feather: bool = True,
 ) -> TargetOnKart:
-    _task_lock_params = task_lock_params if task_lock_params is not None else make_task_lock_params(file_path=file_path, unique_id=unique_id)
     file_path = _make_file_path(file_path, unique_id)
     processor = processor or make_file_processor(file_path, store_index_in_feather=store_index_in_feather)
     file_system_target = _make_file_system_target(file_path, processor=processor, store_index_in_feather=store_index_in_feather)
-    return SingleFileTarget(target=file_system_target, processor=processor, task_lock_params=_task_lock_params)
+    return SingleFileTarget(target=file_system_target, processor=processor)
 
 
 def make_model_target(
@@ -385,9 +274,7 @@ def make_model_target(
     save_function: Any,
     load_function: Any,
     unique_id: str | None = None,
-    task_lock_params: TaskLockParams | None = None,
 ) -> TargetOnKart:
-    _task_lock_params = task_lock_params if task_lock_params is not None else make_task_lock_params(file_path=file_path, unique_id=unique_id)
     file_path = _make_file_path(file_path, unique_id)
     temporary_directory = os.path.join(temporary_directory, hashlib.md5(file_path.encode()).hexdigest())
     return ModelTarget(
@@ -395,5 +282,4 @@ def make_model_target(
         temporary_directory=temporary_directory,
         save_function=save_function,
         load_function=load_function,
-        task_lock_params=_task_lock_params,
     )
