@@ -91,7 +91,8 @@ def _run_with_retcodes(argv: list[str]):
         non_empty_categories = {k: v for k, v in task_sets.items() if v}.keys()
 
     def has(status: str):
-        assert status in luigi.execution_summary._ORDERED_STATUSES  # pyright: ignore[reportPrivateUsage]
+        # gokart only calls this with luigi's status names below, so a typo is a bug in gokart rather than a user error.
+        assert status in luigi.execution_summary._ORDERED_STATUSES  # noqa: S101  # pyright: ignore[reportPrivateUsage]
         return status in non_empty_categories
 
     codes_and_conds = (

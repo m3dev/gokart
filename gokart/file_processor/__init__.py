@@ -178,7 +178,8 @@ def make_file_processor(file_path: str, store_index_in_feather: bool = True, *, 
     }
 
     extension = os.path.splitext(file_path)[1]
-    assert extension in extension2processor, f'{extension} is not supported. The supported extensions are {list(extension2processor.keys())}.'
+    if extension not in extension2processor:
+        raise ValueError(f'{extension} is not supported. The supported extensions are {list(extension2processor.keys())}.')
     return extension2processor[extension]()
 
 

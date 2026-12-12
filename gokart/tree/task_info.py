@@ -103,7 +103,8 @@ def dump_task_info_tree(task: TaskOnKart[Any], task_info_dump_path: str, ignore_
     None
     """
     extension = os.path.splitext(task_info_dump_path)[1]
-    assert extension == '.pkl', f'File extention must be `.pkl`, not `{extension}`.'
+    if extension != '.pkl':
+        raise ValueError(f'File extention must be `.pkl`, not `{extension}`.')
 
     task_info_tree = make_task_info_tree(task, ignore_task_names=ignore_task_names)
 

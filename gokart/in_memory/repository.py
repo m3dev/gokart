@@ -50,7 +50,8 @@ class InMemoryCacheRepository:
         return key in self._cache
 
     def remove(self, key: str) -> None:
-        assert self.has(key), f'{key} does not exist.'
+        if not self.has(key):
+            raise KeyError(f'{key} does not exist.')
         del self._cache[key]
 
     def empty(self) -> bool:
