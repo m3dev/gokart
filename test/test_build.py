@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import io
 import logging
 import multiprocessing
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
-from typing import Any, assert_type, cast
+from typing import Any, assert_type, cast, get_overloads
 from unittest.mock import patch
 
 import luigi
@@ -18,6 +19,7 @@ from luigi import setup_logging
 
 import gokart
 from gokart.build import GokartBuildError, LoggerConfig, TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, process_task_info
+from gokart.build import logger as build_logger
 from gokart.errors import ChildProcessTaskError
 from gokart.utils import add_config
 
@@ -229,6 +231,37 @@ class TestBuildHasNoLockRetry(unittest.TestCase):
             gokart.build(_DummyTask(param='a'), reset_register=False, log_level=logging.CRITICAL, task_lock_exception_max_tries=1)
         with self.assertRaises(luigi.parameter.UnknownParameterException):
             gokart.build(_DummyTask(param='a'), reset_register=False, log_level=logging.CRITICAL, task_lock_exception_max_wait_seconds=1)
+
+
+class TestBuildTaskDumpConfig(unittest.TestCase):
+    def test_build_returns_output_with_task_dump_config(self):
+        task = _DummyTask(param='a')
+        config = TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.PRINT)
+        with self.assertLogs('gokart.build', level=logging.INFO) as logs:
+            output = gokart.build(task, reset_register=False, log_level=logging.INFO, task_dump_config=config)
+        assert_type(output, str)
+        self.assertEqual(output, 'a')
+        self.assertIn(task.make_unique_id(), '\n'.join(logs.output))
+        self.assertIsNone(gokart.build(task, return_value=False, reset_register=False, task_dump_config=config))
+
+    def test_build_raises_on_unsupported_task_dump_config(self):
+        handlers_before = list(build_logger.handlers)
+        with self.assertRaises(ValueError):
+            # WHY: the ignore checks that the overloads take task_dump_config and check its type; it is an error if the type is not checked.
+            gokart.build(_DummyTask(param='a'), reset_register=False, task_dump_config='tree')  # pyright: ignore[reportArgumentType]
+        self.assertEqual(build_logger.handlers, handlers_before)
+
+
+class TestBuildOverloads(unittest.TestCase):
+    def test_overloads_take_the_same_parameters_as_the_implementation(self):
+        # WHY: the overloads repeat the parameters of build; a parameter missing from them falls into **env_params and loses its type check.
+        def parameters(f: Any) -> list[str]:
+            return list(inspect.signature(f).parameters)
+
+        overloads = get_overloads(gokart.build)
+        self.assertEqual(len(overloads), 2)
+        for overload in overloads:
+            self.assertEqual(parameters(overload), parameters(gokart.build))
 
 
 class TestBuildFailedAndSchedulingFailed(unittest.TestCase):
