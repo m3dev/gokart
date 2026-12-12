@@ -1,4 +1,11 @@
 import os
+
+# luigi picks the parser from this variable on every get_config(), and importing luigi already calls get_config(), so this
+# comes before the imports below. With the toml parser, adding, removing and listing sections do not see its options, so
+# LuigiConfig could neither empty nor restore a section. A .toml config file is loaded into the toml parser by its
+# extension, so a developer's toml settings do not reach the tests either.
+os.environ['LUIGI_CONFIG_PARSER'] = 'cfg'
+
 import socket
 import uuid
 from collections.abc import Callable, Iterator
