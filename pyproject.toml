@@ -56,7 +56,6 @@ test = [
   "pytest",
   "pytest-cov",
   "pytest-xdist",
-  "testfixtures",
   "boto3-stubs[s3]>=1.43.126",
   "pandas-stubs>=3.1.0.261029",
 ]
