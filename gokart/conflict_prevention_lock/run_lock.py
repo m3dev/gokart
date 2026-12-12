@@ -6,6 +6,7 @@ from typing import Any, Protocol, cast
 
 from gokart.conflict_prevention_lock.gcs_lock_store import GCSLockStore
 from gokart.conflict_prevention_lock.lock_config import (
+    NO_LOCK_BACKEND_MESSAGE,
     gokart_lock,
     lock_url_scheme,
     parse_object_storage_lock_url,
@@ -73,9 +74,12 @@ def make_run_lock(task: Any) -> RunLock | None:
     params = make_task_lock_params_for_run(task_self=task)
     config = gokart_lock()
     # Follow the backend resolved when the task was constructed, so that a Redis lock is not swapped for another backend afterwards.
-    if not params.should_task_lock and uses_object_storage_lock():
+    if params.should_task_lock:
+        return RedisRunLock(params)
+    if uses_object_storage_lock():
         return _make_object_storage_run_lock(cast(str, config.url), cast(str, lock_url_scheme(config.url)), params, config.skew_margin)
-    return RedisRunLock(params)
+    # A RedisRunLock without a host would connect to localhost:6379, which another job may share, instead of locking nothing.
+    raise ValueError(NO_LOCK_BACKEND_MESSAGE)
 
 
 def _make_object_storage_run_lock(url: str, scheme: str, params: TaskLockParams, skew_margin: float) -> ObjectStorageRunLock:

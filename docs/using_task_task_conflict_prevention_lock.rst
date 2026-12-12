@@ -66,3 +66,4 @@ How to use
 
     The run lock is taken by the gokart worker, i.e. when the task is run with ``gokart.build`` or ``gokart.run``.
     Setting only ``url`` does not lock anything.
+    Creating a task with ``should_lock_run=True`` raises ``ValueError`` when ``url`` of ``[gokart_lock]`` is not set.

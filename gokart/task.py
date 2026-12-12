@@ -23,6 +23,7 @@ import gokart.target
 from gokart._gcs import needs_task_state_labels
 from gokart._pandas import is_pandas_data_frame
 from gokart.conflict_prevention_lock.lock_config import (
+    NO_LOCK_BACKEND_MESSAGE,
     check_object_storage_lock_settings,
     check_redis_lock_settings,
     check_removed_task_lock_options,
@@ -187,9 +188,9 @@ class TaskOnKart(luigi.Task, Generic[T]):
             # Only the run lock still used redis_* after the dump, load and remove locks were removed, so other tasks are not checked.
             # [TaskOnKart] is read by _add_configuration and the section of the task by luigi, so both used to set redis_*.
             check_removed_task_lock_options(('TaskOnKart', self.get_task_family()), cast(dict[str, Any], cast(Any, self).param_kwargs))
-            assert self._has_redis_lock() or uses_object_storage_lock(), (
-                'A lock backend must be set when should_lock_run is True. Set `url` in the [gokart_lock] section.'
-            )
+            # Not an assert, which python -O would drop: the task would then fail only when the worker takes the run lock.
+            if not (self._has_redis_lock() or uses_object_storage_lock()):
+                raise ValueError(NO_LOCK_BACKEND_MESSAGE)
             # Fail at construction rather than when the worker takes the run lock, possibly after its upstream tasks have run.
             if self._has_redis_lock():
                 import_redis()

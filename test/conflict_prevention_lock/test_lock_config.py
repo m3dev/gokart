@@ -179,7 +179,7 @@ class TestTaskIntegration:
     # lock_config empties [gokart_lock], which the developer's luigi.cfg may set.
     @pytest.mark.usefixtures('lock_config')
     def test_should_lock_run_without_any_backend_fails(self):
-        with pytest.raises(AssertionError, match='gokart_lock'):
+        with pytest.raises(ValueError, match='gokart_lock'):
             _Task(should_lock_run=True)
 
 

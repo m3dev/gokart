@@ -10,6 +10,7 @@ import luigi
 import luigi.configuration
 
 DEFAULT_REDIS_PORT = 6379
+NO_LOCK_BACKEND_MESSAGE = 'A lock backend must be set when should_lock_run is True. Set `url` in the [gokart_lock] section.'
 DEFAULT_LOCK_TIMEOUT = 180
 REDIS_PASSWORD_ENV = 'GOKART_REDIS_PASSWORD'
 DEFAULT_SKEW_MARGIN_SECONDS = 30.0
