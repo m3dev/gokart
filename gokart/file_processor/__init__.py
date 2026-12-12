@@ -79,6 +79,8 @@ class JsonFileProcessor(FileProcessor):
         Args:
             orient: JSON orientation. 'records' currently reads/writes newline-delimited JSON, but this is deprecated
                 and will change to a JSON array in gokart 2.0.0. Use NdjsonFileProcessor for newline-delimited JSON.
+                With the polars backends ('polars' / 'polars-lazy') only None and 'records' are supported;
+                any other value raises ValueError.
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
         if orient == 'records':
@@ -93,10 +95,11 @@ class JsonFileProcessor(FileProcessor):
 
         if orient == 'records':
             self._impl: FileProcessor = NdjsonFileProcessor(dataframe_type=dataframe_type)
+        # the other orients are rejected at run time by JsonFileProcessorPolars, so that the error is the same for every caller
         elif dataframe_type == 'polars-lazy':
-            self._impl = JsonFileProcessorPolars(orient=orient, lazy=True)
+            self._impl = JsonFileProcessorPolars(orient=orient, lazy=True)  # pyright: ignore[reportArgumentType]
         elif dataframe_type == 'polars':
-            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)
+            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)  # pyright: ignore[reportArgumentType]
         else:
             self._impl = JsonFileProcessorPandas(orient=orient)
 
