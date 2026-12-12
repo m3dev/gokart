@@ -68,6 +68,7 @@ from luigi.task_status import DISABLED, DONE, FAILED, PENDING, RUNNING, UNKNOWN
 
 from gokart.conflict_prevention_lock.lock_config import LOCK_EXTEND_SECONDS
 from gokart.conflict_prevention_lock.run_lock import RunLock, RunLockHeartbeat, make_run_lock
+from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
 from gokart.parameter import ExplicitBoolParameter
@@ -602,13 +603,7 @@ class Worker:
 
         self.unfulfilled_counts: dict[str, int] = collections.defaultdict(int)
 
-        # For releasing in-memory outputs: the InMemoryTarget outputs of each task, the tasks that output each in-memory key and
-        # have not been released yet, the dependencies of each task, and the tasks that require each task and have not finished yet.
-        self._in_memory_targets: dict[str, list[InMemoryTarget]] = {}
-        self._in_memory_key_holders: dict[str, set[str]] = collections.defaultdict(set)
-        self._dependencies: dict[str, set[str]] = collections.defaultdict(set)
-        self._unfinished_dependents: dict[str, set[str]] = collections.defaultdict(set)
-        self._release_in_memory_outputs_early = True
+        self._output_release_tracker = OutputReleaseTracker()
 
         # note that ``signal.signal(signal.SIGUSR1, fn)`` only works inside the main execution thread, which is why we
         # provide the ability to conditionally install the hook.
@@ -933,29 +928,8 @@ class Worker:
             getattr(task, 'strict_check', False) or getattr(task, 'modification_time_check', False) or inspect.isgeneratorfunction(inspect.unwrap(task.run))
         )
 
-    def _add_dependencies(self, task_id: str, dependency_ids: list[str]) -> None:
-        self._dependencies[task_id].update(dependency_ids)
-        for dependency_id in dependency_ids:
-            self._unfinished_dependents[dependency_id].add(task_id)
-
     def _release_in_memory_outputs(self, finished_task_id: str) -> None:
-        """Remove the in-memory outputs that no unfinished task requires anymore.
-
-        A task that no task requires (the root task of gokart.build) is never released, so that its output can be returned.
-        """
-        if not self._release_in_memory_outputs_early:
-            return
-        for dependency_id in self._dependencies.pop(finished_task_id, set()):
-            dependents = self._unfinished_dependents[dependency_id]
-            dependents.discard(finished_task_id)
-            if dependents or dependency_id not in self._in_memory_targets:
-                continue
-            for target in self._in_memory_targets[dependency_id]:
-                holders = self._in_memory_key_holders[target.path()]
-                holders.discard(dependency_id)
-                # WHY: another task may output the same key (e.g. one that returns its input as its output) and still be needed.
-                if not holders:
-                    target.remove()
+        for dependency_id in self._output_release_tracker.finish(finished_task_id):
             # WHY: if a released task is required again (e.g. yielded by a run() the generator check missed), a cached "complete"
             # would let the yielding task load the removed output and fail instead of re-running the released task.
             if self._task_completion_cache is not None:
@@ -965,12 +939,11 @@ class Worker:
         in_memory_targets = self._get_in_memory_targets(task)
         if in_memory_targets:
             repository = self._check_in_memory_target_support(task)
-            self._in_memory_targets[task.task_id] = in_memory_targets
+            self._output_release_tracker.register(task.task_id, in_memory_targets)
             for target in in_memory_targets:
-                self._in_memory_key_holders[target.path()].add(task.task_id)
                 repository.register(target.path())
         if self._needs_in_memory_outputs_until_build_ends(task):
-            self._release_in_memory_outputs_early = False
+            self._output_release_tracker.disable_early_release()
         if self._config.task_limit is not None and len(self._scheduled_tasks) >= self._config.task_limit:
             logger.warning('Will not run %s or any dependencies due to exceeded task-limit of %d', task, self._config.task_limit)
             deps = None
@@ -1037,7 +1010,7 @@ class Worker:
                     yield d  # return additional tasks to add
 
                 deps = [d.task_id for d in deps]
-                self._add_dependencies(task.task_id, deps)
+                self._output_release_tracker.add_dependencies(task.task_id, deps)
 
         self._scheduled_tasks[task.task_id] = task
         self._add_task(
@@ -1366,7 +1339,7 @@ class Worker:
                 for t in new_req:
                     self.add(t)
                 new_deps = [t.task_id for t in new_req]
-                self._add_dependencies(task_id, new_deps)
+                self._output_release_tracker.add_dependencies(task_id, new_deps)
 
             self._add_task(
                 worker=self._id,
