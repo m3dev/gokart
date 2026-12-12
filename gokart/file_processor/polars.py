@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from io import BytesIO
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import luigi
 import luigi.format
@@ -13,6 +14,9 @@ from gokart._optional_dependency import import_optional_dependency
 from gokart.file_processor.base import FileProcessor
 from gokart.object_storage import ObjectStorage
 
+if TYPE_CHECKING:
+    import polars as pl
+
 _CsvEncoding = Literal['utf8', 'utf8-lossy']
 _ParquetCompression = Literal['lz4', 'uncompressed', 'snappy', 'gzip', 'brotli', 'zstd']
 
@@ -21,6 +25,24 @@ def _check_polars_installed() -> None:
     # WHY: polars is imported only when a polars processor is used, so that import gokart does not pay for it. Checking here
     # in __init__ still reports a missing polars when the target is created, not when a task dumps its output after run().
     import_optional_dependency('polars', extra='polars', feature='Polars')
+
+
+def _to_dataframe(obj: Any) -> pl.DataFrame:
+    import polars as pl
+
+    if isinstance(obj, pl.LazyFrame):
+        obj = obj.collect()
+    if not isinstance(obj, pl.DataFrame):
+        raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
+    return obj
+
+
+def _load_from_path_or_bytes(file: Any, *, lazy: bool, scan: Callable[[Any], pl.LazyFrame], read: Callable[[Any], pl.DataFrame]) -> pl.DataFrame | pl.LazyFrame:
+    # polars can only scan a file path, so anything that is not a local file is read into memory first
+    if ObjectStorage.is_buffered_reader(file):
+        return scan(file.name) if lazy else read(file.name)
+    df = read(BytesIO(file.read()))
+    return df.lazy() if lazy else df
 
 
 class CsvFileProcessorPolars(FileProcessor):
@@ -53,12 +75,7 @@ class CsvFileProcessorPolars(FileProcessor):
             raise
 
     def dump(self, obj: Any, file: Any):
-        import polars as pl
-
-        if isinstance(obj, pl.LazyFrame):
-            obj = obj.collect()
-        if not isinstance(obj, pl.DataFrame):
-            raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
+        obj = _to_dataframe(obj)
         obj.write_csv(file, separator=self._sep, include_header=True)
 
 
@@ -90,12 +107,7 @@ class JsonFileProcessorPolars(FileProcessor):
             raise
 
     def dump(self, obj: Any, file: Any):
-        import polars as pl
-
-        if isinstance(obj, pl.LazyFrame):
-            obj = obj.collect()
-        if not isinstance(obj, pl.DataFrame):
-            raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
+        obj = _to_dataframe(obj)
         obj.write_json(file)
 
 
@@ -121,12 +133,7 @@ class NdjsonFileProcessorPolars(FileProcessor):
         return pl.scan_ndjson(source) if self._lazy else pl.read_ndjson(source)
 
     def dump(self, obj: Any, file: Any):
-        import polars as pl
-
-        if isinstance(obj, pl.LazyFrame):
-            obj = obj.collect()
-        if not isinstance(obj, pl.DataFrame):
-            raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
+        obj = _to_dataframe(obj)
         obj.write_ndjson(file)
 
 
@@ -146,25 +153,10 @@ class ParquetFileProcessorPolars(FileProcessor):
     def load(self, file: Any):
         import polars as pl
 
-        # polars.read_parquet can handle file paths or file-like objects
-        if ObjectStorage.is_buffered_reader(file):
-            if self._lazy:
-                return pl.scan_parquet(file.name)
-            return pl.read_parquet(file.name)
-        else:
-            data = BytesIO(file.read())
-            if self._lazy:
-                # scan_parquet doesn't work with BytesIO, so read and convert
-                return pl.read_parquet(data).lazy()
-            return pl.read_parquet(data)
+        return _load_from_path_or_bytes(file, lazy=self._lazy, scan=pl.scan_parquet, read=pl.read_parquet)
 
     def dump(self, obj: Any, file: Any):
-        import polars as pl
-
-        if isinstance(obj, pl.LazyFrame):
-            obj = obj.collect()
-        if not isinstance(obj, pl.DataFrame):
-            raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
+        obj = _to_dataframe(obj)
         # polars write_parquet requires a file path; default to 'zstd' when compression is None
         obj.write_parquet(file.name, compression=self._compression or 'zstd')
 
@@ -185,24 +177,10 @@ class FeatherFileProcessorPolars(FileProcessor):
         import polars as pl
 
         # polars uses read_ipc for feather format
-        if ObjectStorage.is_buffered_reader(file):
-            if self._lazy:
-                return pl.scan_ipc(file.name)
-            return pl.read_ipc(file.name)
-        else:
-            data = BytesIO(file.read())
-            if self._lazy:
-                # scan_ipc doesn't work with BytesIO, so read and convert
-                return pl.read_ipc(data).lazy()
-            return pl.read_ipc(data)
+        return _load_from_path_or_bytes(file, lazy=self._lazy, scan=pl.scan_ipc, read=pl.read_ipc)
 
     def dump(self, obj: Any, file: Any):
-        import polars as pl
-
-        if isinstance(obj, pl.LazyFrame):
-            obj = obj.collect()
-        if not isinstance(obj, pl.DataFrame):
-            raise TypeError(f'requires pl.DataFrame or pl.LazyFrame, but {type(obj)} is passed.')
+        obj = _to_dataframe(obj)
         # polars uses write_ipc for feather format
         # Note: store_index_in_feather is ignored for polars as it's pandas-specific
         obj.write_ipc(file.name)
