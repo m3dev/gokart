@@ -6,14 +6,15 @@ import json
 import re
 from collections.abc import Callable, Iterable
 from logging import getLogger
-from typing import Any, Generic, Protocol, Self, TypedDict, TypeVar, Unpack, cast
+from typing import TYPE_CHECKING, Any, Generic, Protocol, Self, TypedDict, TypeVar, Unpack, cast
 from warnings import warn
 
 import luigi
 from luigi import task_register
 from luigi.parameter import ConfigPath, ParameterVisibility, _no_value, _NoValueType  # pyright: ignore[reportPrivateUsage]
 
-import gokart
+if TYPE_CHECKING:
+    from gokart.task import TaskOnKart
 
 
 class ParameterKwargs(TypedDict, total=False):
@@ -29,7 +30,14 @@ class ParameterKwargs(TypedDict, total=False):
 logger = getLogger(__name__)
 
 
-TASK_ON_KART_TYPE = TypeVar('TASK_ON_KART_TYPE', bound='gokart.TaskOnKart[Any]')
+def _task_on_kart_cls() -> type[TaskOnKart[Any]]:
+    # WHY: gokart.task imports this module for its parameter types, so TaskOnKart can only be resolved after both modules are loaded.
+    from gokart.task import TaskOnKart
+
+    return TaskOnKart
+
+
+TASK_ON_KART_TYPE = TypeVar('TASK_ON_KART_TYPE', bound='TaskOnKart[Any]')
 
 
 class TaskInstanceParameter(luigi.Parameter[TASK_ON_KART_TYPE], Generic[TASK_ON_KART_TYPE]):
@@ -40,7 +48,7 @@ class TaskInstanceParameter(luigi.Parameter[TASK_ON_KART_TYPE], Generic[TASK_ON_
         **kwargs: Unpack[ParameterKwargs],
     ):
         if expected_type is None:
-            self.expected_type: type = gokart.TaskOnKart
+            self.expected_type: type = _task_on_kart_cls()
         elif isinstance(expected_type, type):  # pyright: ignore[reportUnnecessaryIsInstance]  # runtime guard against non-type input despite the annotation
             self.expected_type = expected_type
         else:
@@ -50,7 +58,7 @@ class TaskInstanceParameter(luigi.Parameter[TASK_ON_KART_TYPE], Generic[TASK_ON_
     @staticmethod
     def _recursive(param_dict: dict[str, Any]) -> Any:
         params = param_dict['params']
-        task_cls = cast(type[gokart.TaskOnKart[Any]], cast(Any, task_register.Register).get_task_cls(param_dict['type']))
+        task_cls = cast('type[TaskOnKart[Any]]', cast(Any, task_register.Register).get_task_cls(param_dict['type']))
         for key, value in cast(list[tuple[str, luigi.Parameter[Any]]], task_cls.get_params()):
             if key in params:
                 params[key] = cast(Any, value).parse(params[key])
@@ -94,7 +102,7 @@ class ListTaskInstanceParameter(luigi.Parameter[list[TASK_ON_KART_TYPE]], Generi
         **kwargs: Unpack[ParameterKwargs],
     ):
         if expected_elements_type is None:
-            self.expected_elements_type: type = gokart.TaskOnKart
+            self.expected_elements_type: type = _task_on_kart_cls()
         elif isinstance(expected_elements_type, type):  # pyright: ignore[reportUnnecessaryIsInstance]
             self.expected_elements_type = expected_elements_type
         else:

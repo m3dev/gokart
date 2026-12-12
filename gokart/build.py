@@ -15,12 +15,12 @@ from luigi import LuigiStatusCode, rpc, scheduler, task_register
 from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
-import gokart
-import gokart.tree.task_info
-from gokart import worker
 from gokart.in_memory.repository import in_memory_scope
+from gokart.pandas_type_config import PandasTypeConfig
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
+from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
+from gokart.worker import Worker
 
 T = TypeVar('T')
 
@@ -88,9 +88,7 @@ class WorkerSchedulerFactory:
         return rpc.RemoteScheduler(url)
 
     def create_worker(self, scheduler: scheduler.Scheduler, worker_processes: int, assistant: bool = False) -> WorkerProtocol:
-        return worker.Worker(
-            scheduler=scheduler, worker_processes=worker_processes, assistant=assistant, on_child_process_failure=self._on_child_process_failure
-        )
+        return Worker(scheduler=scheduler, worker_processes=worker_processes, assistant=assistant, on_child_process_failure=self._on_child_process_failure)
 
 
 def _get_output(task: TaskOnKart[T]) -> T:
@@ -112,7 +110,7 @@ def _reset_register(keep: set[str] = {'gokart', 'luigi'}):
         for x in task_register.Register._reg  # pyright: ignore[reportPrivateUsage]
         if (
             (x.__module__.split('.')[0] in keep)  # keep luigi and gokart
-            or (issubclass(x, gokart.PandasTypeConfig))
+            or (issubclass(x, PandasTypeConfig))
         )  # PandasTypeConfig should be kept
     ]
 
@@ -140,20 +138,20 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
         case TaskDumpConfig(mode=TaskDumpMode.NONE, output_type=TaskDumpOutputType.NONE):
             pass
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.PRINT):
-            tree = gokart.tree.task_info.make_task_info_as_tree_str(task)
+            tree = make_task_info_as_tree_str(task)
             logger.info(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.PRINT):
-            table = gokart.tree.task_info.make_task_info_as_table(task)
+            table = make_task_info_as_table(task)
             output = io.StringIO()
             table.to_csv(output, index=False, sep='\t')
             output.seek(0)
             logger.info(output.read())
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP):
-            tree = gokart.tree.task_info.make_task_info_as_tree_str(task)
-            gokart.TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
+            tree = make_task_info_as_tree_str(task)
+            TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP):
-            table = gokart.tree.task_info.make_task_info_as_table(task)
-            gokart.TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.pkl').dump(table)
+            table = make_task_info_as_table(task)
+            TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.pkl').dump(table)
         case _:
             raise ValueError(f'Unsupported TaskDumpConfig: {task_dump_config}')
 
