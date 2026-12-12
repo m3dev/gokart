@@ -40,9 +40,12 @@ def run_pyright(code: str) -> list[tuple[str, str]]:
         path = os.path.join(tmpdir, 'test_code.py')
         with open(path, 'w') as f:
             f.write(code)
-        # cwd is tmpdir so that pyright does not pick up the strict settings in this repository's pyproject.toml.
+        # pyright looks for a config file from cwd upwards, so an empty one in tmpdir keeps it from picking up the strict settings
+        # in this repository's pyproject.toml, or any other config above the temporary directory.
+        with open(os.path.join(tmpdir, 'pyrightconfig.json'), 'w') as f:
+            f.write('{}')
         # --outputjson also skips pyright-python's check for a newer version on PyPI.
-        # pyright translates its messages by the locale in LC_ALL or LANGUAGE (e.g. ja), so force English, which _rule_and_parameter parses.
+        # pyright translates its messages by the locale in LC_ALL, LC_MESSAGES, LANG or LANGUAGE (e.g. ja), so force English, which _rule_and_parameter parses.
         result = subprocess.run(
             [sys.executable, '-m', 'pyright', '--outputjson', '--pythonpath', sys.executable, path],
             check=False,

@@ -100,6 +100,7 @@ Hello, world!
 We introduce type-annotations to make a gokart pipeline robust.
 Please check the following example to see how to use type-annotations on gokart.
 Type checkers that support `dataclass_transform`, such as mypy and pyright, check this example without any plugin.
+With pyright, a `luigi.Parameter()` without a default has to be passed in the call, even when it is set from a config file or the command line. If you set it only from a config file, give it a default or add `# pyright: ignore[reportCallIssue]` to the call.
 
 ```python
 import gokart

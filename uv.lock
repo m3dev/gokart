@@ -895,7 +895,7 @@ provides-extras = ["all", "gcs", "pandas", "polars", "redis", "s3"]
 
 [package.metadata.requires-dev]
 lint = [
-    { name = "pyright", extras = ["nodejs"] },
+    { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "ruff" },
 ]
 test = [
@@ -912,7 +912,7 @@ test = [
     { name = "pandas-stubs", specifier = ">=3.1.0.261029" },
     { name = "polars", specifier = ">=0.19.0" },
     { name = "psutil" },
-    { name = "pyright", extras = ["nodejs"] },
+    { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
