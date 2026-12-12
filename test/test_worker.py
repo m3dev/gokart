@@ -415,3 +415,17 @@ class TestWorkerRunLock:
             waiter = worker._next_run_lock_waiter(Mock(), retry_count=2000)
 
         assert waiter.retry_count == 2000
+
+
+class TestWorkerConfigValidation:
+    """Not asserts, which python -O would drop."""
+
+    @pytest.mark.parametrize('wait_interval', [0.0, -1.0, float('nan')])
+    def test_non_positive_wait_interval_is_rejected(self, wait_interval: float) -> None:
+        with pytest.raises(ValueError, match='wait_interval'):
+            Worker(scheduler=scheduler.Scheduler(), config=gokart_worker(wait_interval=wait_interval))
+
+    @pytest.mark.parametrize('wait_jitter', [-1.0, float('nan')])
+    def test_negative_wait_jitter_is_rejected(self, wait_jitter: float) -> None:
+        with pytest.raises(ValueError, match='wait_jitter'):
+            Worker(scheduler=scheduler.Scheduler(), config=gokart_worker(wait_jitter=wait_jitter))

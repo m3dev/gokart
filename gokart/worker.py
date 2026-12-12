@@ -83,7 +83,7 @@ _ForkProcess = _fork_context.Process
 # that may not be unlocked in child process, resulting in the process being locked indefinitely.
 fork_lock = threading.Lock()
 
-# Why we assert on _WAIT_INTERVAL_EPS:
+# Why we check wait_interval against _WAIT_INTERVAL_EPS:
 # multiprocessing.Queue.get() is undefined for timeout=0 it seems:
 # https://docs.python.org/3.4/library/multiprocessing.html#multiprocessing.Queue.get.
 # I also tried with really low epsilon, but then ran into the same issue where
@@ -580,8 +580,11 @@ class Worker:
 
         worker_id = worker_id or self._config.id or self._generate_worker_id(self._worker_info)
 
-        assert self._config.wait_interval >= _WAIT_INTERVAL_EPS, '[worker] wait_interval must be positive'
-        assert self._config.wait_jitter >= 0.0, '[worker] wait_jitter must be equal or greater than zero'
+        # Not asserts, which python -O would drop. `not >=` rather than `<` so that NaN is rejected as well.
+        if not self._config.wait_interval >= _WAIT_INTERVAL_EPS:
+            raise ValueError(f'[gokart_worker] wait_interval must be positive, but {self._config.wait_interval} is set')
+        if not self._config.wait_jitter >= 0.0:
+            raise ValueError(f'[gokart_worker] wait_jitter must be equal or greater than zero, but {self._config.wait_jitter} is set')
 
         self._id = worker_id
         # luigi's Scheduler methods are untyped, so keep the attribute as Any
