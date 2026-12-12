@@ -892,13 +892,13 @@ test = [
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=8.0.0" },
     { name = "pytest-cov", specifier = ">=5.0.0" },
-    { name = "pytest-xdist", specifier = ">=3.5.0" },
+    { name = "pytest-xdist", specifier = ">=3.6" },
 ]
 test-without-pandas = [
     { name = "packaging" },
     { name = "polars", specifier = ">=1.7.1" },
     { name = "pytest" },
-    { name = "pytest-xdist" },
+    { name = "pytest-xdist", specifier = ">=3.6" },
 ]
 
 [[package]]
