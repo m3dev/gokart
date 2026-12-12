@@ -1,15 +1,13 @@
 import json
-import tempfile
 from dataclasses import asdict, dataclass
 from typing import Any
 
 import luigi
 import pytest
 from luigi.cmdline_parser import CmdlineParser
-from mypy import api
 
 from gokart import SerializableParameter, TaskOnKart
-from test.config import PYPROJECT_TOML
+from test.util import run_pyright
 
 
 @dataclass(frozen=True)
@@ -66,7 +64,7 @@ class TestSerializableParameter:
         with pytest.raises(SystemExit), CmdlineParser.global_instance([f'{__name__}.SerializableParameterWithOutDefault', '--config']) as cp:
             cp.get_task_obj()
 
-    def test_mypy(self):
+    def test_pyright(self):
         """check invalid object cannot used for SerializableParameter"""
 
         test_code = """
@@ -76,9 +74,10 @@ class InvalidClass:
     ...
 
 gokart.SerializableParameter(object_type=InvalidClass)
-        """
-        with tempfile.NamedTemporaryFile(suffix='.py') as test_file:
-            test_file.write(test_code.encode('utf-8'))
-            test_file.flush()
-            result = api.run(['--no-incremental', '--cache-dir=/dev/null', '--config-file', str(PYPROJECT_TOML), test_file.name])
-            assert 'Value of type variable "S" of "SerializableParameter" cannot be "InvalidClass"  [type-var]' in result[0]
+"""
+        assert run_pyright(test_code) == [
+            (
+                'reportArgumentType',
+                'Argument of type "type[InvalidClass]" cannot be assigned to parameter "object_type" of type "type[S@SerializableParameter]" in function "__init__"',
+            )
+        ]

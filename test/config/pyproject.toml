@@ -1,3 +1,0 @@
-[[tool.mypy.overrides]]
-ignore_missing_imports = true
-module = ["pandas.*", "apscheduler.*", "dill.*", "boto3.*", "testfixtures.*", "luigi.*"]
