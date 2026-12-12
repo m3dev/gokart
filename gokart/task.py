@@ -393,7 +393,8 @@ class TaskOnKart(luigi.Task, Generic[T]):
         :param use_unique_id: If this is true, add an unique id to a file base name.
         """
         file_path = os.path.join(self.workspace_directory, relative_file_path)
-        assert relative_file_path[-3:] == 'zip', f'extension must be zip, but {relative_file_path} is passed.'
+        if relative_file_path[-3:] != 'zip':
+            raise ValueError(f'extension must be zip, but {relative_file_path} is passed.')
         unique_id = self.make_unique_id() if use_unique_id else None
 
         return make_model_target(
@@ -533,27 +534,32 @@ class TaskOnKart(luigi.Task, Generic[T]):
             return self.input()
         if isinstance(target, str):
             input = self.input()
-            assert isinstance(input, dict), f'input must be dict[str, TargetOnKart], but {type(input)} is passed.'
+            if not isinstance(input, dict):
+                raise TypeError(f'input must be dict[str, TargetOnKart], but {type(input)} is passed.')
             result: FlattenableItems[TargetOnKart] = input[target]
             return result
         if isinstance(target, Iterable):
             return [self._get_input_targets(t) for t in target]
         if isinstance(target, TaskOnKart):
             requires_unique_ids = [task.make_unique_id() for task in flatten(self.requires())]
-            assert target.make_unique_id() in requires_unique_ids, f'{target} should be in requires method'
+            if target.make_unique_id() not in requires_unique_ids:
+                raise ValueError(f'{target} should be in requires method')
             return target.output()
         return target
 
     def _get_output_target(self, target: None | str | TargetOnKart) -> TargetOnKart:
         if target is None:
             output = self.output()
-            assert isinstance(output, TargetOnKart), f'output must be TargetOnKart, but {type(output)} is passed.'
+            if not isinstance(output, TargetOnKart):
+                raise TypeError(f'output must be TargetOnKart, but {type(output)} is passed.')
             return output
         if isinstance(target, str):
             output = self.output()
-            assert isinstance(output, dict), f'output must be dict[str, TargetOnKart], but {type(output)} is passed.'
+            if not isinstance(output, dict):
+                raise TypeError(f'output must be dict[str, TargetOnKart], but {type(output)} is passed.')
             result = output[target]
-            assert isinstance(result, TargetOnKart), f'output must be dict[str, TargetOnKart], but {type(output)} is passed.'
+            if not isinstance(result, TargetOnKart):
+                raise TypeError(f'output must be dict[str, TargetOnKart], but output[{target!r}] is {type(result)}.')
             return result
         return target
 

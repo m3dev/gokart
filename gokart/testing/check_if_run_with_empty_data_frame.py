@@ -64,7 +64,8 @@ def _test_run_with_empty_data_frame(cmdline_args: list[str], test_run_params: te
     try:
         run(cmdline_args=cmdline_args)
     except SystemExit as e:
-        assert e.code == 0, f'original workflow does not run properly. It exited with error code {e}.'
+        if e.code != 0:
+            raise RuntimeError(f'original workflow does not run properly. It exited with error code {e}.') from e
 
     with cast(Any, CmdlineParser).global_instance(cmdline_args) as cp:
         all_tasks = _get_all_tasks(cast(TaskOnKart[Any], cp.get_task_obj()))

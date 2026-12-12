@@ -1,3 +1,4 @@
+import io
 import subprocess
 import sys
 import unittest
@@ -10,7 +11,7 @@ import pytest
 
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
-from gokart.utils import flatten, get_dataframe_type_from_task, map_flattenable_items
+from gokart.utils import add_config, flatten, get_dataframe_type_from_task, load_dill_with_pandas_backward_compatibility, map_flattenable_items
 
 if TYPE_CHECKING:
     import polars as pl
@@ -287,3 +288,19 @@ class TestAddConfig:
         result = subprocess.run([sys.executable, '-O', '-c', code], capture_output=True, text=True, check=True)
 
         assert result.stdout.strip() == 'value'
+
+
+def test_add_config_raises_for_a_missing_file(tmp_path: Path):
+    with pytest.raises(FileNotFoundError, match='missing.ini'):
+        add_config(str(tmp_path / 'missing.ini'))
+
+
+class _NotSeekable(io.BytesIO):
+    def seekable(self) -> bool:
+        return False
+
+
+def test_load_dill_with_pandas_backward_compatibility_requires_a_seekable_file():
+    # Not a dill payload, so that the function falls back to pandas, which needs to seek back to the start.
+    with pytest.raises(ValueError, match='is not seekable'):
+        load_dill_with_pandas_backward_compatibility(_NotSeekable(b'not a pickle'))

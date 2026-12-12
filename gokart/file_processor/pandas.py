@@ -183,10 +183,12 @@ class FeatherFileProcessorPandas(FileProcessor):
 
         if self._store_index_in_feather:
             index_column_name = f'{self.INDEX_COLUMN_PREFIX}{dump_obj.index.name}'
-            assert index_column_name not in dump_obj.columns, (
-                f'column name {index_column_name} already exists in dump_obj. \nConsider not saving index by setting store_index_in_feather=False.'
-            )
-            assert dump_obj.index.name != 'None', 'index name is "None", which is not allowed in gokart. Consider setting another index name.'
+            if index_column_name in dump_obj.columns:
+                raise ValueError(
+                    f'column name {index_column_name} already exists in dump_obj. \nConsider not saving index by setting store_index_in_feather=False.'
+                )
+            if dump_obj.index.name == 'None':
+                raise ValueError('index name is "None", which is not allowed in gokart. Consider setting another index name.')
 
             dump_obj[index_column_name] = dump_obj.index
             dump_obj = dump_obj.reset_index(drop=True)

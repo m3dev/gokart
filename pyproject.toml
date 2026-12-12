@@ -103,6 +103,7 @@ extend-select = [
   "UP", # pyupgrade, upgrade syntax for newer versions of the language.
   "TID251", # banned-api, configured below.
   "TID253", # banned-module-level-imports, configured below.
+  "S101", # assert, which python -O removes: raise an exception for checks on user input and settings.
 ]
 
 # B006: Do not use mutable data structures for argument defaults. They are created during function definition time. All calls to the function reuse this one instance of that data structure, persisting changes between them.
@@ -121,7 +122,9 @@ banned-module-level-imports = ["pandas", "polars"]
 "luigi.contrib.gcs".msg = "luigi.contrib.gcs needs google-api-python-client, which gokart does not depend on; use gokart._gcs instead."
 
 [tool.ruff.lint.per-file-ignores]
-"test/**" = ["TID253"]
+"test/**" = ["TID253", "S101"]
+# assert_frame_contents_equal is an assertion helper for the tests of users.
+"gokart/testing/pandas_assert.py" = ["S101"]
 
 [tool.ruff.format]
 quote-style = "single"

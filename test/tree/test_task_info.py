@@ -196,5 +196,5 @@ class TestTaskInfoTree(unittest.TestCase):
                 self.dumped_data = obj
 
             mock_obj.side_effect = _side_effect
-            with self.assertRaises(AssertionError):
+            with self.assertRaisesRegex(ValueError, r'must be `\.pkl`'):
                 dump_task_info_tree(task=_TaskInfoExampleTaskC(), task_info_dump_path='path.csv', ignore_task_names=['_TaskInfoExampleTaskB'])
