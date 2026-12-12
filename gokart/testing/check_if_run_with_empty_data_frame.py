@@ -7,7 +7,8 @@ from typing import Any, cast
 import luigi
 from luigi.cmdline_parser import CmdlineParser
 
-import gokart
+from gokart.run import run
+from gokart.task import TaskOnKart
 from gokart.utils import flatten
 
 test_logger = logging.getLogger(__name__)
@@ -15,7 +16,7 @@ test_logger.addHandler(logging.StreamHandler())
 test_logger.setLevel(logging.INFO)
 
 
-class test_run(gokart.TaskOnKart[Any]):
+class test_run(TaskOnKart[Any]):
     pandas: luigi.BoolParameter = luigi.BoolParameter()
     namespace: luigi.OptionalStrParameter = luigi.OptionalStrParameter(
         default=None, description='When task namespace is not defined explicitly, please use "__not_user_specified".'
@@ -23,7 +24,7 @@ class test_run(gokart.TaskOnKart[Any]):
 
 
 class _TestStatus:
-    def __init__(self, task: gokart.TaskOnKart[Any]) -> None:
+    def __init__(self, task: TaskOnKart[Any]) -> None:
         self.namespace = task.task_namespace
         self.name = type(task).__name__
         self.task_id = task.make_unique_id()
@@ -40,14 +41,14 @@ class _TestStatus:
         return self.status != 'OK'
 
 
-def _get_all_tasks(task: gokart.TaskOnKart[Any]) -> list[gokart.TaskOnKart[Any]]:
+def _get_all_tasks(task: TaskOnKart[Any]) -> list[TaskOnKart[Any]]:
     result = [task]
     for o in flatten(task.requires()):
         result.extend(_get_all_tasks(o))
     return result
 
 
-def _run_with_test_status(task: gokart.TaskOnKart[Any]) -> _TestStatus:
+def _run_with_test_status(task: TaskOnKart[Any]) -> _TestStatus:
     test_message = _TestStatus(task)
     try:
         task.run()
@@ -61,12 +62,12 @@ def _test_run_with_empty_data_frame(cmdline_args: list[str], test_run_params: te
     from unittest.mock import patch
 
     try:
-        gokart.run(cmdline_args=cmdline_args)
+        run(cmdline_args=cmdline_args)
     except SystemExit as e:
         assert e.code == 0, f'original workflow does not run properly. It exited with error code {e}.'
 
     with cast(Any, CmdlineParser).global_instance(cmdline_args) as cp:
-        all_tasks = _get_all_tasks(cast(gokart.TaskOnKart[Any], cp.get_task_obj()))
+        all_tasks = _get_all_tasks(cast(TaskOnKart[Any], cp.get_task_obj()))
 
     if test_run_params.namespace is not None:
         all_tasks = [t for t in all_tasks if t.task_namespace == test_run_params.namespace]
@@ -74,7 +75,7 @@ def _test_run_with_empty_data_frame(cmdline_args: list[str], test_run_params: te
     def _noop_dump(*args: Any, **kwargs: Any) -> None:
         return None
 
-    with patch('gokart.TaskOnKart.dump', new=_noop_dump):
+    with patch.object(TaskOnKart, 'dump', new=_noop_dump):
         test_status_list = [_run_with_test_status(t) for t in all_tasks]
 
     test_logger.info('gokart test results:\n' + '\n'.join(s.format() for s in test_status_list))

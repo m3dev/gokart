@@ -18,8 +18,6 @@ from typing import Any, Generic, Self, TypeVar, cast, overload
 import luigi
 from luigi.parameter import ParameterVisibility
 
-import gokart
-import gokart.target
 from gokart._gcs import needs_task_state_labels
 from gokart._pandas import is_pandas_data_frame
 from gokart.conflict_prevention_lock.lock_config import (
@@ -35,7 +33,14 @@ from gokart.in_memory.target import make_in_memory_target
 from gokart.pandas_type_config import PandasTypeConfigMap
 from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, TaskInstanceParameter
 from gokart.required_task_output import RequiredTaskOutput
-from gokart.target import TargetOnKart
+from gokart.target import (
+    TargetOnKart,
+    is_persistent_target,
+    make_model_target,
+    make_target,
+    target_last_modification_time,
+    target_path,
+)
 from gokart.utils import FlattenableItems, flatten, get_dataframe_type_from_task, map_flattenable_items
 
 logger = getLogger(__name__)
@@ -305,14 +310,14 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def _check_modification_time(inputs: Sequence[luigi.Target], outputs: Sequence[luigi.Target]) -> bool:
         # WHY: an in-memory key is built like a file path, so the path alone cannot tell a file from an in-memory output.
         def identity(target: luigi.Target) -> tuple[bool, str]:
-            return gokart.target.is_persistent_target(target), gokart.target.target_path(target)
+            return is_persistent_target(target), target_path(target)
 
         common_targets = set(map(identity, inputs)) & set(map(identity, outputs))
         input_tasks = [t for t in inputs if identity(t) not in common_targets]
         output_tasks = [t for t in outputs if identity(t) not in common_targets]
 
-        input_times = [gokart.target.target_last_modification_time(target) for target in input_tasks]
-        output_times = [gokart.target.target_last_modification_time(target) for target in output_tasks]
+        input_times = [target_last_modification_time(target) for target in input_tasks]
+        output_times = [target_last_modification_time(target) for target in output_tasks]
         timestamps = input_times + output_times
         if any(t.utcoffset() is None for t in timestamps) and any(t.utcoffset() is not None for t in timestamps):
             # Naive timestamps from local and custom targets represent system-local time.
@@ -366,7 +371,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         if processor is None and relative_file_path is not None:
             processor = self._create_processor_for_dataframe_type(file_path)
 
-        return gokart.target.make_target(file_path=file_path, unique_id=unique_id, processor=processor, store_index_in_feather=self.store_index_in_feather)
+        return make_target(file_path=file_path, unique_id=unique_id, processor=processor, store_index_in_feather=self.store_index_in_feather)
 
     def _has_redis_lock(self) -> bool:
         return self._lock_settings.host is not None and self._lock_settings.port is not None
@@ -390,7 +395,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         assert relative_file_path[-3:] == 'zip', f'extension must be zip, but {relative_file_path} is passed.'
         unique_id = self.make_unique_id() if use_unique_id else None
 
-        return gokart.target.make_model_target(
+        return make_model_target(
             file_path=file_path,
             temporary_directory=self.local_temporary_directory,
             unique_id=unique_id,
@@ -477,9 +482,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
             map_flattenable_items(
                 lambda task: map_flattenable_items(
                     lambda output: (
-                        RequiredTaskOutput(task_name=task.get_task_family(), output_path=gokart.target.target_path(output))
-                        if gokart.target.is_persistent_target(output)
-                        else _DROPPED
+                        RequiredTaskOutput(task_name=task.get_task_family(), output_path=target_path(output)) if is_persistent_target(output) else _DROPPED
                     ),
                     task.output(),
                 ),
@@ -558,7 +561,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         params = cast(dict[str, Any], dict(cast(list[tuple[str, luigi.Parameter[Any]]], self.get_params())))
         for param_name, param_value in cast(dict[str, Any], cast(Any, self).param_kwargs).items():
             if (not only_significant) or params[param_name].significant:
-                if isinstance(params[param_name], gokart.TaskInstanceParameter):
+                if isinstance(params[param_name], TaskInstanceParameter):
                     params_str[param_name] = type(param_value).__name__ + '-' + cast(TaskOnKart[Any], param_value).make_unique_id()
                 else:
                     params_str[param_name] = params[param_name].serialize(param_value)
@@ -567,7 +570,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def _has_only_in_memory_outputs(self) -> bool:
         if self._has_only_in_memory_outputs_cache is None:
             outputs = flatten(self.output())
-            self._has_only_in_memory_outputs_cache = bool(outputs) and not any(map(gokart.target.is_persistent_target, outputs))
+            self._has_only_in_memory_outputs_cache = bool(outputs) and not any(map(is_persistent_target, outputs))
         return self._has_only_in_memory_outputs_cache
 
     def _should_dump_supplementary_log_files(self) -> bool:
@@ -587,7 +590,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     @_event_handler(luigi.Event.SUCCESS)
     def _dump_task_log(self):
-        self.task_log['file_path'] = [gokart.target.target_path(target) for target in flatten(self.output())]
+        self.task_log['file_path'] = [target_path(target) for target in flatten(self.output())]
         if self._should_dump_supplementary_log_files():
             self.dump(self.task_log, self._get_task_log_target())
 
