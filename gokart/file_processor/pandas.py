@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from io import BytesIO
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import luigi
 import luigi.format
@@ -13,8 +14,20 @@ from gokart._pandas import import_pandas
 from gokart.file_processor.base import FileProcessor
 from gokart.object_storage import ObjectStorage
 
+if TYPE_CHECKING:
+    import pandas as pd
+
 # WHY: pandas is imported only when a pandas processor is used, so that import gokart does not need pandas. Each __init__ checks that
 # pandas can be imported, so a missing pandas is reported when the target is created, not when a task dumps its output after run().
+
+
+def _load_from_path_or_bytes(file: Any, read: Callable[[Any], pd.DataFrame]) -> pd.DataFrame:
+    # FIXME(mamo3gr): enable streaming (chunked) read with S3.
+    # pandas accepts a file-like object, but file (luigi.contrib.s3.ReadableS3File) should have 'tell' method,
+    # which is needed for pandas to read a file in chunks.
+    if ObjectStorage.is_buffered_reader(file):
+        return read(file.name)
+    return read(BytesIO(file.read()))
 
 
 class CsvFileProcessorPandas(FileProcessor):
@@ -120,14 +133,7 @@ class ParquetFileProcessorPandas(FileProcessor):
     def load(self, file: Any):
         import pandas as pd
 
-        # FIXME(mamo3gr): enable streaming (chunked) read with S3.
-        # pandas.read_parquet accepts file-like object
-        # but file (luigi.contrib.s3.ReadableS3File) should have 'tell' method,
-        # which is needed for pandas to read a file in chunks.
-        if ObjectStorage.is_buffered_reader(file):
-            return pd.read_parquet(file.name)
-        else:
-            return pd.read_parquet(BytesIO(file.read()))
+        return _load_from_path_or_bytes(file, pd.read_parquet)
 
     def dump(self, obj: Any, file: Any):
         import pandas as pd
@@ -153,14 +159,7 @@ class FeatherFileProcessorPandas(FileProcessor):
     def load(self, file: Any):
         import pandas as pd
 
-        # FIXME(mamo3gr): enable streaming (chunked) read with S3.
-        # pandas.read_feather accepts file-like object
-        # but file (luigi.contrib.s3.ReadableS3File) should have 'tell' method,
-        # which is needed for pandas to read a file in chunks.
-        if ObjectStorage.is_buffered_reader(file):
-            loaded_df = pd.read_feather(file.name)
-        else:
-            loaded_df = pd.read_feather(BytesIO(file.read()))
+        loaded_df = _load_from_path_or_bytes(file, pd.read_feather)
 
         if self._store_index_in_feather and any(col.startswith(self.INDEX_COLUMN_PREFIX) for col in loaded_df.columns):
             index_columns = [col_name for col_name in loaded_df.columns[::-1] if col_name[: len(self.INDEX_COLUMN_PREFIX)] == self.INDEX_COLUMN_PREFIX]
