@@ -13,7 +13,7 @@ Polars support is optional. Install it with:
 
     pip install gokart[polars]
 
-The extra only installs Polars itself (``polars>=0.19.0``), so a Polars installed in any other way works as well.
+The extra only installs Polars itself, so a Polars installed in any other way works as well.
 
 
 Basic Usage
@@ -141,7 +141,7 @@ FeatherFileProcessor
 Using Pandas and Polars Together
 ---------------------------------
 
-Since projects often migrate from pandas gradually, gokart allows you to use both pandas and Polars simultaneously:
+Since projects often migrate from pandas gradually, gokart allows you to use both pandas and Polars simultaneously. pandas needs its own extra, so install both: ``pip install gokart[pandas,polars]``.
 
 .. code:: python
 
@@ -209,7 +209,11 @@ Important Notes
 
 **File Format Compatibility**
 
-Files created with Polars processors can be read by pandas processors and vice versa. The underlying file formats (CSV, JSON, Parquet, Feather) are library-agnostic.
+CSV, Parquet and Feather files created with Polars processors can be read by pandas processors and vice versa. Interoperability of JSON files between pandas and Polars is not guaranteed.
+
+**JSON orient**
+
+With the Polars backends (``dataframe_type='polars'`` / ``'polars-lazy'``), :class:`~gokart.file_processor.JsonFileProcessor` supports only ``orient=None`` and ``orient='records'``. Any other ``orient`` (``'split'``, ``'index'``, ``'columns'``, ``'values'``, ``'table'``) raises :class:`ValueError`, for both reading and writing.
 
 **Pandas-specific Features**
 
