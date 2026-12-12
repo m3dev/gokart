@@ -11,7 +11,7 @@ from google.api_core.exceptions import NotFound
 from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
 from google.cloud.storage import transfer_manager  # pyright: ignore[reportMissingTypeStubs]
 
-from gokart._gcs import GCSClient, GCSTarget, _multipart_chunk_size
+from gokart._gcs import GCSClient, GCSTarget, _multipart_chunk_size, path_to_bucket_and_key
 from test.util import LuigiConfig
 
 
@@ -343,3 +343,8 @@ class TestGCSTarget:
         target.remove()
 
         assert not target.exists()
+
+
+def test_path_to_bucket_and_key_rejects_a_path_that_is_not_on_gcs():
+    with pytest.raises(ValueError, match='s3://bucket/key is not a gs:// path'):
+        path_to_bucket_and_key('s3://bucket/key')

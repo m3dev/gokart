@@ -196,7 +196,8 @@ class XmlFileProcessor(FileProcessor):
             return ET.ElementTree()
 
     def dump(self, obj: Any, file: Any):
-        assert isinstance(obj, ET.ElementTree), f'requires ET.ElementTree, but {type(obj)} is passed.'
+        if not isinstance(obj, ET.ElementTree):
+            raise TypeError(f'requires ET.ElementTree, but {type(obj)} is passed.')
         obj.write(file)
 
 
@@ -208,6 +209,7 @@ class NpzFileProcessor(FileProcessor):
         return np.load(file)['data']
 
     def dump(self, obj: Any, file: Any):
-        assert isinstance(obj, np.ndarray), f'requires np.ndarray, but {type(obj)} is passed.'
+        if not isinstance(obj, np.ndarray):
+            raise TypeError(f'requires np.ndarray, but {type(obj)} is passed.')
         with _write_all(file) as f:
             cast(Any, np).savez_compressed(f, data=obj)

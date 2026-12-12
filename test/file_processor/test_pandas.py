@@ -213,7 +213,16 @@ class TestFeatherFileProcessor(unittest.TestCase):
             temp_path = f'{temp_dir}/temp.feather'
 
             local_target = LocalTarget(path=temp_path, format=processor.format())
-            with local_target.open('w') as f, self.assertRaises(AssertionError):
+            with local_target.open('w') as f, self.assertRaisesRegex(ValueError, 'index name is "None"'):
+                processor.dump(df, f)
+
+    def test_feather_should_raise_error_when_the_index_column_name_already_exists(self):
+        processor = FeatherFileProcessor(store_index_in_feather=True)
+        df = pd.DataFrame({'__feather_gokart_index__idx': [1]}, index=pd.Index([1], name='idx'))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            local_target = LocalTarget(path=f'{temp_dir}/temp.feather', format=processor.format())
+            with local_target.open('w') as f, self.assertRaisesRegex(ValueError, 'already exists in dump_obj'):
                 processor.dump(df, f)
 
 

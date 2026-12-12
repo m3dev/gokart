@@ -50,7 +50,7 @@ class TestInMemoryCacheRepository:
     def test_remove(self, repo: Repo) -> None:
         repo.set_value('dummy_key', dummy_num)
 
-        with pytest.raises(AssertionError):
+        with pytest.raises(KeyError, match='not_exist_key does not exist'):
             repo.remove('not_exist_key')
 
         repo.remove('dummy_key')

@@ -430,7 +430,7 @@ class TaskTest(unittest.TestCase):
         task2.output.return_value = task2_output
         task2_output.load.return_value = 1
 
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(ValueError, 'should be in requires method'):
             task.load(task2)
 
     def test_load_with_task_on_kart_list(self):
@@ -865,6 +865,47 @@ class _DummyTaskWithLockRun(gokart.TaskOnKart[str]):
 
     def run(self):
         self.dump('hello')
+
+
+class _TaskWithListInputAndOutput(gokart.TaskOnKart[Any]):
+    task_namespace = __name__
+
+    def requires(self):
+        return [_DummyTask()]
+
+    def output(self):
+        return [self.make_target('a.pkl'), self.make_target('b.pkl')]
+
+
+class _TaskWithNonTargetOutput(gokart.TaskOnKart[Any]):
+    task_namespace = __name__
+
+    def output(self):
+        return {'a': [self.make_target('a.pkl')]}
+
+
+class TestMisuseRaisesAnExceptionRatherThanAnAssert:
+    """Not asserts, which python -O would drop."""
+
+    def test_make_model_target_requires_a_zip_file(self):
+        with pytest.raises(ValueError, match='extension must be zip'):
+            _DummyTask().make_model_target('model.pkl', save_function=lambda obj, path: None, load_function=lambda path: None)
+
+    def test_load_by_name_requires_a_dict_input(self):
+        with pytest.raises(TypeError, match=r'input must be dict\[str, TargetOnKart\]'):
+            _TaskWithListInputAndOutput().load('a')
+
+    def test_dump_without_a_target_requires_a_single_output(self):
+        with pytest.raises(TypeError, match='output must be TargetOnKart'):
+            _TaskWithListInputAndOutput().dump(1)
+
+    def test_dump_by_name_requires_a_dict_output(self):
+        with pytest.raises(TypeError, match=r'output must be dict\[str, TargetOnKart\]'):
+            _TaskWithListInputAndOutput().dump(1, 'a')
+
+    def test_dump_by_name_requires_a_target_under_the_name(self):
+        with pytest.raises(TypeError, match=r"output\['a'\] is <class 'list'>"):
+            _TaskWithNonTargetOutput().dump(1, 'a')
 
 
 if __name__ == '__main__':

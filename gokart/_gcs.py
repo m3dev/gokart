@@ -27,7 +27,8 @@ logger = getLogger(__name__)
 
 def path_to_bucket_and_key(path: str) -> tuple[str, str]:
     scheme, netloc, key, _, _ = urlsplit(path)
-    assert scheme == 'gs'
+    if scheme != 'gs':
+        raise ValueError(f'{path} is not a gs:// path.')
     return netloc, key[1:]
 
 

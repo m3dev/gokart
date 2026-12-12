@@ -58,5 +58,5 @@ class TestMakeFileProcessor(unittest.TestCase):
         self.assertIsInstance(processor, FeatherFileProcessor)
 
     def test_make_file_processor_with_unsupported_extension(self):
-        with self.assertRaises(AssertionError):
+        with self.assertRaisesRegex(ValueError, r'\.unsupported is not supported'):
             make_file_processor('test.unsupported', store_index_in_feather=False)
