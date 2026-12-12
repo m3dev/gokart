@@ -24,7 +24,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7.0.1
     - name: Set up the latest version of uv
-      uses: astral-sh/setup-uv@v10.3.3
+      uses: astral-sh/setup-uv@v10.4.0
       with:
         enable-cache: true
         # The default key only includes the runner's system Python, so all matrix jobs share one cache
