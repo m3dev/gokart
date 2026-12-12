@@ -38,7 +38,7 @@ redis = ["redis"]
 # pandas is still a required dependency; the extra is added first so that users can depend on gokart[pandas] before it becomes optional (#674).
 pandas = ["pandas>=3", "pyarrow"]
 all = ["gokart[s3]", "gokart[gcs]", "gokart[redis]", "gokart[pandas]"]
-polars = ["polars>=1.7.0"]
+polars = ["polars>=1.7.1"]
 
 [project.urls]
 Homepage = "https://github.com/m3dev/gokart"
@@ -55,7 +55,7 @@ test = [
   "matplotlib",
   "moto>=5.1.22", # for use mock_aws api
   "mypy", # for test_mypy.py and test_serializable_parameter.py, which type-check code with mypy
-  "polars>=1.7.0",
+  "polars>=1.7.1",
   "psutil", # imported lazily by gokart.worker
   "pytest",
   "pytest-cov",
