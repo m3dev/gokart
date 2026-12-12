@@ -179,7 +179,8 @@ class FeatherFileProcessorPandas(FileProcessor):
         if not isinstance(obj, pd.DataFrame):
             raise TypeError(f'requires pd.DataFrame, but {type(obj)} is passed.')
 
-        dump_obj = obj.copy()
+        # pandas>=3 is Copy-on-Write, so a shallow copy never writes through to obj; deep-copying would only double the memory.
+        dump_obj = obj.copy(deep=False)
 
         if self._store_index_in_feather:
             index_column_name = f'{self.INDEX_COLUMN_PREFIX}{dump_obj.index.name}'
