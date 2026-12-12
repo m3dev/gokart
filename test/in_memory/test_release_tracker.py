@@ -92,3 +92,15 @@ class TestOutputReleaseTracker:
 
         assert tracker.finish('a') == []
         assert repository.has('dep_key')
+
+    def test_dependencies_added_later_are_released_with_earlier_ones(self, repository: InMemoryCacheRepository) -> None:
+        tracker = OutputReleaseTracker()
+        tracker.register('static', [_target(repository, 'static_key')])
+        tracker.register('dynamic', [_target(repository, 'dynamic_key')])
+        tracker.add_dependencies('a', ['static'])
+        # WHY: dynamic dependencies are added after the task ran, on top of the ones from requires().
+        tracker.add_dependencies('a', ['dynamic'])
+
+        assert sorted(tracker.finish('a')) == ['dynamic', 'static']
+        assert not repository.has('static_key')
+        assert not repository.has('dynamic_key')
