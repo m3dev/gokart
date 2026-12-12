@@ -51,7 +51,7 @@ test = [
   "lupa",
   "matplotlib",
   "moto>=5.1.22", # for use mock_aws api
-  "mypy", # for test_mypy.py and test_serializable_parameter.py, which type-check code with mypy
+  "pyright[nodejs]>=1.1.414", # for test_pyright.py and test_serializable_parameter.py, which type-check code with pyright
   "polars>=1.7.1",
   "psutil", # imported lazily by gokart.worker
   "pytest",
@@ -72,7 +72,7 @@ test-without-pandas = [
 
 lint = [
   "ruff",
-  "pyright[nodejs]",
+  "pyright[nodejs]>=1.1.414",
 ]
 
 [tool.uv]
