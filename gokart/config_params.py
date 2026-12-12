@@ -4,7 +4,7 @@ from typing import Any, cast
 
 import luigi
 
-import gokart
+from gokart.task import TaskOnKart
 
 
 class inherits_config_params:
@@ -20,7 +20,7 @@ class inherits_config_params:
         self._config_class: type[luigi.Config] = config_class
         self._parameter_alias: dict[str, str] = parameter_alias if parameter_alias is not None else {}
 
-    def __call__(self, task_class: type[gokart.TaskOnKart[Any]]) -> type[gokart.TaskOnKart[Any]]:
+    def __call__(self, task_class: type[TaskOnKart[Any]]) -> type[TaskOnKart[Any]]:
         # wrap task to prevent task name from being changed
         @cast(Any, luigi.task)._task_wraps(task_class)
         class Wrapped(task_class):
@@ -34,4 +34,4 @@ class inherits_config_params:
                         kwargs[task_param_key] = param_value
                 return cast(list[tuple[str, Any]], cast(Any, super()).get_param_values(params, args, kwargs))
 
-        return cast(type[gokart.TaskOnKart[Any]], Wrapped)
+        return cast(type[TaskOnKart[Any]], Wrapped)

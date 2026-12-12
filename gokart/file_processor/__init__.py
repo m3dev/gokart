@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Literal
 
 # Export common processors and types from base
@@ -35,7 +36,34 @@ from gokart.file_processor.polars import (
 )
 
 
-class CsvFileProcessor(FileProcessor):
+class _BackendDispatchProcessor(FileProcessor):
+    """Delegates everything to the pandas or polars implementation chosen by dataframe_type.
+
+    The factories are called lazily so that only the selected backend is created, which is what requires pandas or polars to be installed.
+    """
+
+    def __init__(
+        self,
+        dataframe_type: DataFrameType,
+        pandas_impl: Callable[[], FileProcessor],
+        polars_impl: Callable[[bool], FileProcessor],
+    ) -> None:
+        if dataframe_type in ('polars', 'polars-lazy'):
+            self._impl = polars_impl(dataframe_type == 'polars-lazy')
+        else:
+            self._impl = pandas_impl()
+
+    def format(self) -> Any:
+        return self._impl.format()
+
+    def load(self, file: Any) -> Any:
+        return self._impl.load(file)
+
+    def dump(self, obj: Any, file: Any) -> None:
+        return self._impl.dump(obj, file)
+
+
+class CsvFileProcessor(_BackendDispatchProcessor):
     """CSV file processor with automatic backend selection based on dataframe_type."""
 
     def __init__(self, sep: str = ',', encoding: str = 'utf-8', dataframe_type: DataFrameType = 'pandas') -> None:
@@ -47,28 +75,14 @@ class CsvFileProcessor(FileProcessor):
             encoding: File encoding (default: 'utf-8')
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
-        self._sep = sep
-        self._encoding = encoding
-        self._dataframe_type = dataframe_type  # Store for tests
-
-        if dataframe_type == 'polars-lazy':
-            self._impl: FileProcessor = CsvFileProcessorPolars(sep=sep, encoding=encoding, lazy=True)
-        elif dataframe_type == 'polars':
-            self._impl = CsvFileProcessorPolars(sep=sep, encoding=encoding, lazy=False)
-        else:
-            self._impl = CsvFileProcessorPandas(sep=sep, encoding=encoding)
-
-    def format(self):
-        return self._impl.format()
-
-    def load(self, file: Any):
-        return self._impl.load(file)
-
-    def dump(self, obj: Any, file: Any):
-        return self._impl.dump(obj, file)
+        super().__init__(
+            dataframe_type,
+            pandas_impl=lambda: CsvFileProcessorPandas(sep=sep, encoding=encoding),
+            polars_impl=lambda lazy: CsvFileProcessorPolars(sep=sep, encoding=encoding, lazy=lazy),
+        )
 
 
-class JsonFileProcessor(FileProcessor):
+class JsonFileProcessor(_BackendDispatchProcessor):
     """JSON file processor with automatic backend selection based on dataframe_type."""
 
     def __init__(self, orient: Literal['split', 'records', 'index', 'table', 'columns', 'values'] | None = None, dataframe_type: DataFrameType = 'pandas'):
@@ -81,28 +95,15 @@ class JsonFileProcessor(FileProcessor):
                 any other value raises ValueError.
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
-        self._orient = orient
-        self._dataframe_type = dataframe_type  # Store for tests
-
         # the other orients are rejected at run time by JsonFileProcessorPolars, so that the error is the same for every caller
-        if dataframe_type == 'polars-lazy':
-            self._impl: FileProcessor = JsonFileProcessorPolars(orient=orient, lazy=True)  # pyright: ignore[reportArgumentType]
-        elif dataframe_type == 'polars':
-            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)  # pyright: ignore[reportArgumentType]
-        else:
-            self._impl = JsonFileProcessorPandas(orient=orient)
-
-    def format(self):
-        return self._impl.format()
-
-    def load(self, file: Any):
-        return self._impl.load(file)
-
-    def dump(self, obj: Any, file: Any):
-        return self._impl.dump(obj, file)
+        super().__init__(
+            dataframe_type,
+            pandas_impl=lambda: JsonFileProcessorPandas(orient=orient),
+            polars_impl=lambda lazy: JsonFileProcessorPolars(orient=orient, lazy=lazy),  # pyright: ignore[reportArgumentType]
+        )
 
 
-class NdjsonFileProcessor(FileProcessor):
+class NdjsonFileProcessor(_BackendDispatchProcessor):
     """Newline-delimited JSON (NDJSON) file processor with automatic backend selection based on dataframe_type."""
 
     def __init__(self, dataframe_type: DataFrameType = 'pandas') -> None:
@@ -112,26 +113,14 @@ class NdjsonFileProcessor(FileProcessor):
         Args:
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
-        self._dataframe_type = dataframe_type  # Store for tests
-
-        if dataframe_type == 'polars-lazy':
-            self._impl: FileProcessor = NdjsonFileProcessorPolars(lazy=True)
-        elif dataframe_type == 'polars':
-            self._impl = NdjsonFileProcessorPolars(lazy=False)
-        else:
-            self._impl = NdjsonFileProcessorPandas()
-
-    def format(self):
-        return self._impl.format()
-
-    def load(self, file: Any):
-        return self._impl.load(file)
-
-    def dump(self, obj: Any, file: Any):
-        return self._impl.dump(obj, file)
+        super().__init__(
+            dataframe_type,
+            pandas_impl=NdjsonFileProcessorPandas,
+            polars_impl=lambda lazy: NdjsonFileProcessorPolars(lazy=lazy),
+        )
 
 
-class ParquetFileProcessor(FileProcessor):
+class ParquetFileProcessor(_BackendDispatchProcessor):
     """Parquet file processor with automatic backend selection based on dataframe_type."""
 
     def __init__(self, engine: Any = 'pyarrow', compression: Any = None, dataframe_type: DataFrameType = 'pandas') -> None:
@@ -143,29 +132,14 @@ class ParquetFileProcessor(FileProcessor):
             compression: Compression type.
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
-        self._engine = engine
-        self._compression = compression
-        self._dataframe_type = dataframe_type  # Store for tests
-
-        if dataframe_type == 'polars-lazy':
-            self._impl: FileProcessor = ParquetFileProcessorPolars(engine=engine, compression=compression, lazy=True)
-        elif dataframe_type == 'polars':
-            self._impl = ParquetFileProcessorPolars(engine=engine, compression=compression, lazy=False)
-        else:
-            self._impl = ParquetFileProcessorPandas(engine=engine, compression=compression)
-
-    def format(self):
-        return self._impl.format()
-
-    def load(self, file: Any):
-        return self._impl.load(file)
-
-    def dump(self, obj: Any, file: Any):
-        # Use the configured implementation (pandas by default)
-        return self._impl.dump(obj, file)
+        super().__init__(
+            dataframe_type,
+            pandas_impl=lambda: ParquetFileProcessorPandas(engine=engine, compression=compression),
+            polars_impl=lambda lazy: ParquetFileProcessorPolars(engine=engine, compression=compression, lazy=lazy),
+        )
 
 
-class FeatherFileProcessor(FileProcessor):
+class FeatherFileProcessor(_BackendDispatchProcessor):
     """Feather file processor with automatic backend selection based on dataframe_type."""
 
     def __init__(self, store_index_in_feather: bool, dataframe_type: DataFrameType = 'pandas'):
@@ -176,25 +150,11 @@ class FeatherFileProcessor(FileProcessor):
             store_index_in_feather: Whether to store pandas index (pandas-only feature).
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
-        self._store_index_in_feather = store_index_in_feather
-        self._dataframe_type = dataframe_type  # Store for tests
-
-        if dataframe_type == 'polars-lazy':
-            self._impl: FileProcessor = FeatherFileProcessorPolars(store_index_in_feather=store_index_in_feather, lazy=True)
-        elif dataframe_type == 'polars':
-            self._impl = FeatherFileProcessorPolars(store_index_in_feather=store_index_in_feather, lazy=False)
-        else:
-            self._impl = FeatherFileProcessorPandas(store_index_in_feather=store_index_in_feather)
-
-    def format(self):
-        return self._impl.format()
-
-    def load(self, file: Any):
-        return self._impl.load(file)
-
-    def dump(self, obj: Any, file: Any):
-        # Use the configured implementation (pandas by default)
-        return self._impl.dump(obj, file)
+        super().__init__(
+            dataframe_type,
+            pandas_impl=lambda: FeatherFileProcessorPandas(store_index_in_feather=store_index_in_feather),
+            polars_impl=lambda lazy: FeatherFileProcessorPolars(store_index_in_feather=store_index_in_feather, lazy=lazy),
+        )
 
 
 def make_file_processor(file_path: str, store_index_in_feather: bool = True, *, dataframe_type: DataFrameType = 'pandas') -> FileProcessor:
@@ -203,16 +163,16 @@ def make_file_processor(file_path: str, store_index_in_feather: bool = True, *, 
     extension2processor: dict[str, Callable[[], FileProcessor]] = {
         '.txt': TextFileProcessor,
         '.ini': TextFileProcessor,
-        '.csv': lambda: CsvFileProcessor(sep=',', dataframe_type=dataframe_type),
-        '.tsv': lambda: CsvFileProcessor(sep='\t', dataframe_type=dataframe_type),
+        '.csv': partial(CsvFileProcessor, sep=',', dataframe_type=dataframe_type),
+        '.tsv': partial(CsvFileProcessor, sep='\t', dataframe_type=dataframe_type),
         '.pkl': PickleFileProcessor,
         '.gz': GzipFileProcessor,
-        '.json': lambda: JsonFileProcessor(dataframe_type=dataframe_type),
-        '.ndjson': lambda: NdjsonFileProcessor(dataframe_type=dataframe_type),
+        '.json': partial(JsonFileProcessor, dataframe_type=dataframe_type),
+        '.ndjson': partial(NdjsonFileProcessor, dataframe_type=dataframe_type),
         '.xml': XmlFileProcessor,
         '.npz': NpzFileProcessor,
-        '.parquet': lambda: ParquetFileProcessor(compression='gzip', dataframe_type=dataframe_type),
-        '.feather': lambda: FeatherFileProcessor(store_index_in_feather=store_index_in_feather, dataframe_type=dataframe_type),
+        '.parquet': partial(ParquetFileProcessor, compression='gzip', dataframe_type=dataframe_type),
+        '.feather': partial(FeatherFileProcessor, store_index_in_feather=store_index_in_feather, dataframe_type=dataframe_type),
         '.png': BinaryFileProcessor,
         '.jpg': BinaryFileProcessor,
     }

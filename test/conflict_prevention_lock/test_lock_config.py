@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Iterator
-from typing import Any, cast
+from collections.abc import Callable
+from typing import Any
 
 import luigi
-import luigi.configuration
 import pytest
 
 import gokart
@@ -20,30 +19,6 @@ from gokart.conflict_prevention_lock.task_lock import make_task_lock_params_for_
 
 class _Task(gokart.TaskOnKart[Any]):
     task_namespace = __name__
-
-
-@pytest.fixture
-def config_option() -> Iterator[Callable[[str, str, str], None]]:
-    """Set an option of any config section for one test, and restore the config afterwards."""
-    config = luigi.configuration.get_config()
-    saved: list[tuple[str, str, bool, str | None]] = []
-
-    def _set(section: str, name: str, value: str) -> None:
-        existed = config.has_section(section)
-        if not existed:
-            config.add_section(section)
-        previous = cast(str, config.get(section, name, raw=True)) if existed and config.has_option(section, name) else None
-        saved.append((section, name, existed, previous))
-        config.set(section, name, value)
-
-    yield _set
-    for section, name, existed, previous in reversed(saved):
-        if not existed:
-            config.remove_section(section)
-        elif previous is None:
-            config.remove_option(section, name)
-        else:
-            config.set(section, name, previous)
 
 
 class TestRemovedRedisOptionsInConfig:

@@ -1,12 +1,20 @@
 import os
+
+# luigi picks the parser from this variable on every get_config(), and importing luigi already calls get_config(), so this
+# comes before the imports below. With the toml parser, adding, removing and listing sections do not see its options, so
+# LuigiConfig could neither empty nor restore a section. A .toml config file is loaded into the toml parser by its
+# extension, so a developer's toml settings do not reach the tests either.
+os.environ['LUIGI_CONFIG_PARSER'] = 'cfg'
+
 import socket
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-import luigi.configuration
 import pytest
 from luigi.task_register import Register
+
+from test.util import LuigiConfig
 
 
 @pytest.fixture(autouse=True)
@@ -57,24 +65,19 @@ def gcs_bucket(_gcs_emulator_host: str, monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 @pytest.fixture
-def lock_config() -> Iterator[Callable[..., None]]:
-    """Set options of the [gokart_lock] section for one test, e.g. lock_config(url='redis://localhost:6379')."""
-    config = luigi.configuration.get_config()
-    existed = config.has_section('gokart_lock')
-    # raw, so that a `${ENV}` reference in the developer's luigi.cfg is restored as written
-    previous = dict(config.items('gokart_lock', raw=True)) if existed else {}
-    # start from an empty section, so that e.g. a short `timeout` in the developer's luigi.cfg does not leak into the test
-    config.remove_section('gokart_lock')
-    config.add_section('gokart_lock')
+def luigi_config() -> Iterator[LuigiConfig]:
+    config = LuigiConfig()
+    yield config
+    config.restore()
 
-    def _set(**values: str) -> None:
-        for name, value in values.items():
-            config.set('gokart_lock', name, value)
 
-    yield _set
-    # restore, so that a section from the developer's luigi.cfg survives the test
-    config.remove_section('gokart_lock')
-    if existed:
-        config.add_section('gokart_lock')
-        for name, value in previous.items():
-            config.set('gokart_lock', name, value)
+@pytest.fixture
+def config_option(luigi_config: LuigiConfig) -> Callable[[str, str, str], None]:
+    """Set an option of any config section for one test, e.g. config_option('TaskOnKart', 'rerun', 'True')."""
+    return luigi_config.set
+
+
+@pytest.fixture
+def lock_config(luigi_config: LuigiConfig) -> Callable[..., None]:
+    """Set options of an empty [gokart_lock] section for one test, e.g. lock_config(url='redis://localhost:6379')."""
+    return luigi_config.section('gokart_lock')
