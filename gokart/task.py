@@ -52,8 +52,7 @@ _F = TypeVar('_F', bound=Callable[..., Any])
 K = TypeVar('K')
 
 
-# NOTE: inherited from AssertionError for backward compatibility (Formerly, Gokart raises that exception when a task dumps an empty DataFrame).
-class EmptyDumpError(AssertionError):
+class EmptyDumpError(ValueError):
     """Raised when the task attempts to dump an empty DataFrame even though it is prohibited (``fail_on_empty_dump`` is set to True)"""
 
 
