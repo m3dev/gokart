@@ -49,7 +49,9 @@ class LuigiConfig:
             self._saved[section] = None
             return
         defaults = self._config.defaults()
-        # raw, so that a `${ENV}` reference is restored as written; [DEFAULT] values are not options of the section
+        # raw, so that a `${ENV}` reference is restored as written. items() also returns the [DEFAULT] values, which are
+        # not options of the section; an option that the section sets to the same value as [DEFAULT] is dropped too, which
+        # keeps its effective value.
         self._saved[section] = {name: value for name, value in self._config.items(section, raw=True) if defaults.get(name) != value}
 
     def set(self, section: str, name: str, value: str) -> None:
@@ -70,12 +72,22 @@ class LuigiConfig:
         return _set
 
     def restore(self) -> None:
+        # Restore every section even if one fails, so that the others do not leak into later tests.
+        errors: list[Exception] = []
         for section, options in self._saved.items():
-            self._config.remove_section(section)
-            if options is not None:
-                self._config.add_section(section)
-                for name, value in options.items():
-                    self._config.set(section, name, value)
+            try:
+                self._config.remove_section(section)
+                if options is not None:
+                    self._config.add_section(section)
+                    for name, value in options.items():
+                        self._config.set(section, name, value)
+            except Exception as e:
+                e.add_note(f'while restoring the luigi config section [{section}]')
+                errors.append(e)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup('failed to restore the luigi config', errors)
 
 
 def run_pyright(code: str) -> list[tuple[str, str]]:

@@ -9,6 +9,8 @@ from typing import Any
 import luigi.configuration
 import pytest
 
+from test.util import LuigiConfig
+
 _SECTION = 'gokart_test_luigi_config_fixture'
 # an environment variable reference, which must be restored as written rather than resolved
 _DEVELOPER_OPTIONS = {'name': '1', 'path': '${HOME}/locks'}
@@ -71,4 +73,46 @@ def developer_default_option() -> Iterator[None]:
 
 
 def test_a_default_option_is_not_copied_into_the_section(developer_section: None, developer_default_option: None, request: pytest.FixtureRequest):
+    """The check is in the teardown of developer_default_option, which runs after luigi_config has restored the section."""
     request.getfixturevalue('luigi_config').section(_SECTION)
+
+
+def _fail_to_restore(monkeypatch: pytest.MonkeyPatch, sections: tuple[str, ...]) -> None:
+    config = luigi.configuration.get_config()
+    real_set = config.set
+
+    def set_failing_for_some_sections(section: str, option: str, value: str | None = None) -> None:
+        if section in sections:
+            raise ValueError(f'cannot restore {section}')
+        real_set(section, option, value)
+
+    monkeypatch.setattr(config, 'set', set_failing_for_some_sections)
+
+
+@pytest.mark.parametrize('failing_count', [1, 2])
+def test_restore_restores_the_other_sections_when_some_fail(monkeypatch: pytest.MonkeyPatch, failing_count: int):
+    config = luigi.configuration.get_config()
+    # the failing sections come first, so that restore() reaches the other section only after a failure
+    failing = tuple(f'{_SECTION}_failing{i}' for i in range(failing_count))
+    other = f'{_SECTION}_other'
+    sections = (*failing, other)
+    try:
+        for section in sections:
+            config.add_section(section)
+            config.set(section, 'name', '1')
+        luigi_config = LuigiConfig()
+        for section in sections:
+            luigi_config.set(section, 'name', '2')
+
+        _fail_to_restore(monkeypatch, failing)
+        with pytest.raises(Exception) as e:
+            luigi_config.restore()
+        # a single failure is raised as it is, so that its traceback is not wrapped in a group
+        assert isinstance(e.value, ExceptionGroup) == (failing_count > 1)
+        errors = e.value.exceptions if isinstance(e.value, ExceptionGroup) else (e.value,)
+        assert [str(error) for error in errors] == [f'cannot restore {section}' for section in failing]
+        assert config.get(other, 'name') == '1'
+    finally:
+        monkeypatch.undo()
+        for section in sections:
+            config.remove_section(section)
