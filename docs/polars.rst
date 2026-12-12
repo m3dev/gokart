@@ -213,7 +213,7 @@ CSV, Parquet and Feather files created with Polars processors can be read by pan
 
 **JSON orient**
 
-With the Polars backends (``dataframe_type='polars'`` / ``'polars-lazy'``), :class:`~gokart.file_processor.JsonFileProcessor` supports only ``orient=None`` and ``orient='records'``. Any other ``orient`` (``'split'``, ``'index'``, ``'columns'``, ``'values'``, ``'table'``) raises :class:`ValueError`, for both reading and writing. Previously it was silently ignored.
+With the Polars backends (``dataframe_type='polars'`` / ``'polars-lazy'``), :class:`~gokart.file_processor.JsonFileProcessor` supports only ``orient=None`` and ``orient='records'``. Any other ``orient`` (``'split'``, ``'index'``, ``'columns'``, ``'values'``, ``'table'``) raises :class:`ValueError`, for both reading and writing.
 
 **Pandas-specific Features**
 

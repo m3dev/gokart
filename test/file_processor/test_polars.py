@@ -276,7 +276,7 @@ class TestJsonFileProcessorOrientWithPolars:
         from gokart.file_processor.polars import JsonFileProcessorPolars
 
         with pytest.raises(ValueError, match=orient):
-            JsonFileProcessorPolars(orient=orient, lazy=lazy)
+            JsonFileProcessorPolars(orient=orient, lazy=lazy)  # pyright: ignore[reportArgumentType]
 
     @pytest.mark.parametrize('dataframe_type', ['polars', 'polars-lazy'])
     @pytest.mark.parametrize('orient', [None, 'records'])

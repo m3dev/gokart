@@ -95,10 +95,11 @@ class JsonFileProcessor(FileProcessor):
 
         if orient == 'records':
             self._impl: FileProcessor = NdjsonFileProcessor(dataframe_type=dataframe_type)
+        # the other orients are rejected at run time by JsonFileProcessorPolars, so that the error is the same for every caller
         elif dataframe_type == 'polars-lazy':
-            self._impl = JsonFileProcessorPolars(orient=orient, lazy=True)
+            self._impl = JsonFileProcessorPolars(orient=orient, lazy=True)  # pyright: ignore[reportArgumentType]
         elif dataframe_type == 'polars':
-            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)
+            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)  # pyright: ignore[reportArgumentType]
         else:
             self._impl = JsonFileProcessorPandas(orient=orient)
 

@@ -65,7 +65,7 @@ class CsvFileProcessorPolars(FileProcessor):
 class JsonFileProcessorPolars(FileProcessor):
     """JSON file processor for polars DataFrames."""
 
-    def __init__(self, orient: str | None = None, lazy: bool = False):
+    def __init__(self, orient: Literal['records'] | None = None, lazy: bool = False):
         _check_polars_installed()
         # polars can only read/write a JSON array of records (None) or NDJSON ('records'); failing here instead of ignoring
         # the orient keeps a file from silently being written in a different layout than the one requested.
