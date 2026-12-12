@@ -405,7 +405,7 @@ class TestBuildRootTaskNotComplete(unittest.TestCase):
         config_path = os.path.join(self.tmp_dir, 'luigi.cfg')
         with open(config_path, 'w') as f:
             # WHY: luigi disables a task once it has failed retry_count times, so 2 allows one retry. The retry needs keep_alive and no retry delay; the idle limit lets the worker stop while the root task stays blocked.
-            f.write('[scheduler]\nretry_count=2\nretry_delay=0\n[gokart_worker]\nkeep_alive=true\nwait_interval=0.1\nmax_keep_alive_idle_duration=1 second\n')
+            f.write('[scheduler]\nretry_count=2\nretry_delay=0\n[gokart_worker]\nkeep_alive=true\nwait_interval=0.1\nwait_jitter=0\nmax_keep_alive_idle_duration=1 second\n')
         luigi.configuration.LuigiConfigParser._instance = None
         add_config(config_path)
 
