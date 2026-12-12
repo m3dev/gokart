@@ -791,7 +791,6 @@ dependencies = [
     { name = "luigi" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "tenacity" },
 ]
 
 [package.optional-dependencies]
@@ -870,7 +869,6 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'pandas'" },
     { name = "redis", marker = "extra == 'all'" },
     { name = "redis", marker = "extra == 'redis'" },
-    { name = "tenacity" },
 ]
 provides-extras = ["all", "gcs", "pandas", "polars", "redis", "s3"]
 
