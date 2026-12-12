@@ -8,6 +8,9 @@ and a task whose lock is held by another worker waits until the lock is released
 Outputs are not locked when they are dumped, loaded or removed. Every output is written to a temporary file first and moved (or uploaded) to its path when the write completes,
 so a task never reads an output that is only partly written.
 The locks that gokart used to take on ``dump()``, ``load()`` and ``remove()`` of outputs were removed (`#713 <https://github.com/m3dev/gokart/issues/713>`_).
+gokart 2.0.0 also removed the retry of the whole ``gokart.build`` on ``TaskLockException``: ``TaskLockException``, ``gokart.errors.HasLockedTaskException``
+and the ``task_lock_exception_max_tries`` / ``task_lock_exception_max_wait_seconds`` arguments of ``gokart.build`` no longer exist (`#604 <https://github.com/m3dev/gokart/issues/604>`_).
+Passing either argument now makes luigi raise ``UnknownParameterException``. The gokart worker waits for a locked task instead.
 
 Requires
 --------

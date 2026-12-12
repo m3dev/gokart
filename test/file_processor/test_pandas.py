@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import warnings
 
+import numpy as np
 import pandas as pd
 import pytest
 from luigi import LocalTarget
@@ -214,3 +215,50 @@ class TestFeatherFileProcessor(unittest.TestCase):
             local_target = LocalTarget(path=temp_path, format=processor.format())
             with local_target.open('w') as f, self.assertRaises(AssertionError):
                 processor.dump(df, f)
+
+
+class TestFeatherFileProcessorDoesNotMutateInput:
+    @pytest.mark.parametrize('store_index_in_feather', [True, False])
+    def test_dump_should_not_modify_the_original_dataframe(self, tmp_path, store_index_in_feather):
+        index = pd.Index([0, 1, 2], name='idx') if store_index_in_feather else pd.RangeIndex(3)
+        df = pd.DataFrame({'a': [1, 2, 3], 'b': ['x', 'y', 'z']}, index=index)
+        expected = df.copy(deep=True)
+        processor = FeatherFileProcessor(store_index_in_feather=store_index_in_feather)
+
+        local_target = LocalTarget(path=str(tmp_path / 'temp.feather'), format=processor.format())
+        with local_target.open('w') as f:
+            processor.dump(df, f)
+
+        pd.testing.assert_frame_equal(expected, df)
+        assert list(df.columns) == ['a', 'b']
+
+    def test_dump_should_round_trip_non_default_index(self, tmp_path):
+        df = pd.DataFrame({'a': [1, 2, 3]}, index=pd.Index([10, 20, 30], name='idx'))
+        processor = FeatherFileProcessor(store_index_in_feather=True)
+
+        local_target = LocalTarget(path=str(tmp_path / 'temp.feather'), format=processor.format())
+        with local_target.open('w') as f:
+            processor.dump(df, f)
+        with local_target.open('r') as f:
+            loaded_df = processor.load(f)
+
+        pd.testing.assert_frame_equal(df, loaded_df)
+
+    @pytest.mark.parametrize('store_index_in_feather', [True, False])
+    def test_dump_should_not_deep_copy_the_dataframe(self, tmp_path, store_index_in_feather):
+        import tracemalloc
+
+        df = pd.DataFrame(np.zeros((500_000, 10)), columns=[f'c{i}' for i in range(10)])  # 40MB
+        processor = FeatherFileProcessor(store_index_in_feather=store_index_in_feather)
+        local_target = LocalTarget(path=str(tmp_path / 'temp.feather'), format=processor.format())
+
+        tracemalloc.start()
+        try:
+            with local_target.open('w') as f:
+                processor.dump(df, f)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        # Without a deep copy the peak is ~8MB (materialized RangeIndex) and with one it is 40MB+, so half the size sits between them with margin on both sides.
+        assert peak < df.memory_usage(deep=True).sum() / 2

@@ -791,7 +791,6 @@ dependencies = [
     { name = "luigi" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "tenacity" },
 ]
 
 [package.optional-dependencies]
@@ -843,7 +842,6 @@ test = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
-    { name = "testfixtures" },
 ]
 test-without-pandas = [
     { name = "packaging" },
@@ -854,23 +852,22 @@ test-without-pandas = [
 
 [package.metadata]
 requires-dist = [
-    { name = "boto3", marker = "extra == 'all'" },
-    { name = "boto3", marker = "extra == 's3'" },
+    { name = "boto3", marker = "extra == 'all'", specifier = ">=1.35.0" },
+    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.0" },
     { name = "botocore", marker = "extra == 'all'", specifier = ">=1.35.69" },
     { name = "botocore", marker = "extra == 's3'", specifier = ">=1.35.69" },
-    { name = "dill" },
+    { name = "dill", specifier = ">=0.3.6" },
     { name = "google-cloud-storage", marker = "extra == 'all'", specifier = ">=2.18.2" },
     { name = "google-cloud-storage", marker = "extra == 'gcs'", specifier = ">=2.18.2" },
     { name = "luigi", specifier = ">=3.8.1" },
-    { name = "numpy" },
+    { name = "numpy", specifier = ">=1.26.0" },
     { name = "pandas", marker = "extra == 'all'", specifier = ">=3" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = ">=3" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.7.1" },
-    { name = "pyarrow", marker = "extra == 'all'" },
-    { name = "pyarrow", marker = "extra == 'pandas'" },
-    { name = "redis", marker = "extra == 'all'" },
-    { name = "redis", marker = "extra == 'redis'" },
-    { name = "tenacity" },
+    { name = "pyarrow", marker = "extra == 'all'", specifier = ">=13.0.0" },
+    { name = "pyarrow", marker = "extra == 'pandas'", specifier = ">=13.0.0" },
+    { name = "redis", marker = "extra == 'all'", specifier = ">=4.3" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=4.3" },
 ]
 provides-extras = ["all", "gcs", "pandas", "polars", "redis", "s3"]
 
@@ -880,23 +877,22 @@ lint = [
     { name = "ruff" },
 ]
 test = [
-    { name = "boto3" },
+    { name = "boto3", specifier = ">=1.35.0" },
     { name = "boto3-stubs", extras = ["s3"], specifier = ">=1.43.126" },
-    { name = "fakeredis" },
-    { name = "gcp-storage-emulator" },
+    { name = "fakeredis", specifier = ">=2.41.0" },
+    { name = "gcp-storage-emulator", specifier = ">=2026.7.18" },
     { name = "gokart", extras = ["pandas"] },
-    { name = "google-cloud-storage" },
-    { name = "lupa" },
-    { name = "matplotlib" },
+    { name = "google-cloud-storage", specifier = ">=2.18.2" },
+    { name = "lupa", specifier = ">=2.1" },
+    { name = "matplotlib", specifier = ">=3.6.0" },
     { name = "moto", specifier = ">=5.1.22" },
     { name = "pandas-stubs", specifier = ">=3.1.0.261029" },
     { name = "polars", specifier = ">=1.7.1" },
-    { name = "psutil" },
+    { name = "psutil", specifier = ">=5.9.4" },
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "pytest-xdist" },
-    { name = "testfixtures" },
+    { name = "pytest", specifier = ">=8.0.0" },
+    { name = "pytest-cov", specifier = ">=5.0.0" },
+    { name = "pytest-xdist", specifier = ">=3.5.0" },
 ]
 test-without-pandas = [
     { name = "packaging" },
@@ -2361,18 +2357,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/82/9e/497c1c8ebe5a5b5d1d4a7511aea22c0bb1a97e3170d98abdef0e1b34265a/tenacity-9.2.1.tar.gz", hash = "sha256:a606b5c808d0cded4a359d5b9932d867ff2a6a6b64d37350260fd01bbdf83839", size = 58261, upload-time = "2026-10-07T12:13:01.633Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d6/26/1ff2b0721ac66a3ec5b1402b333110b352ab0a8724052ac279a7b82d40c4/tenacity-9.2.1-py3-none-any.whl", hash = "sha256:9e56f17539296baab7beabb08b92f6ee3d7be92d8be72d763360677c2ad6580e", size = 32310, upload-time = "2026-10-07T12:13:00.102Z" },
-]
-
-[[package]]
-name = "testfixtures"
-version = "12.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions", version = "4.12.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d2/58/af086aaa91a74a79005b01f4f5edeff158f5a1211cd21de5dd4b13d12401/testfixtures-12.5.0.tar.gz", hash = "sha256:021b3caf2b5c805edf361c7b25752f1221ac4273c8970aff6e379f8971029fe1", size = 208576, upload-time = "2026-11-25T10:48:36.788Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/a2/0c30419fc19e2acd48dced0424c54429dc2a9ed5baf14957a56a64107417/testfixtures-12.5.0-py3-none-any.whl", hash = "sha256:76a4f6f7bf6f3cc31d75a0a217ded4d38ceedbf30ada9302af8f647435a6cc83", size = 71237, upload-time = "2026-11-25T10:48:35.57Z" },
 ]
 
 [[package]]
