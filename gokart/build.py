@@ -164,6 +164,7 @@ def build(
     return_value: Literal[True] = True,
     reset_register: bool = True,
     log_level: int = logging.ERROR,
+    task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     **env_params: Any,
 ) -> T: ...
 
@@ -174,6 +175,7 @@ def build(
     return_value: Literal[False],
     reset_register: bool = True,
     log_level: int = logging.ERROR,
+    task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     **env_params: Any,
 ) -> None: ...
 
@@ -196,9 +198,11 @@ def build(
     with in_memory_scope(), LoggerConfig(level=log_level):
         log_handler_before_run = logging.StreamHandler()
         logger.addHandler(log_handler_before_run)
-        process_task_info(task, task_dump_config)
-        logger.removeHandler(log_handler_before_run)
-        log_handler_before_run.close()
+        try:
+            process_task_info(task, task_dump_config)
+        finally:
+            logger.removeHandler(log_handler_before_run)
+            log_handler_before_run.close()
 
         raised_exceptions: dict[str, list[Exception]] = {}
 
