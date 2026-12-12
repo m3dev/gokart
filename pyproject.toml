@@ -54,7 +54,7 @@ test = [
   "psutil>=5.9.4", # imported lazily by gokart.worker
   "pytest>=8.0.0",
   "pytest-cov>=5.0.0",
-  "pytest-xdist>=3.5.0",
+  "pytest-xdist>=3.6", # 3.6 runs the tests of each worker in the main thread, where the gokart worker installs its signal handler
   "boto3-stubs[s3]>=1.43.126",
   "pandas-stubs>=3.1.0.261029",
 ]
@@ -64,7 +64,7 @@ test-without-pandas = [
   "packaging", # for test_without_pandas.py, which reads the requirements of gokart
   "polars>=1.7.1",
   "pytest",
-  "pytest-xdist",
+  "pytest-xdist>=3.6",
 ]
 
 lint = [
