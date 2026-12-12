@@ -65,8 +65,12 @@ class CsvFileProcessorPolars(FileProcessor):
 class JsonFileProcessorPolars(FileProcessor):
     """JSON file processor for polars DataFrames."""
 
-    def __init__(self, orient: str | None = None, lazy: bool = False):
+    def __init__(self, orient: Literal['records'] | None = None, lazy: bool = False):
         _check_polars_installed()
+        # polars only reads/writes a JSON array of records, which is what both None and 'records' mean; failing here instead of
+        # ignoring the orient keeps a file from silently being written in a different layout than the one requested.
+        if orient not in (None, 'records'):
+            raise ValueError(f"orient={orient!r} is not supported with the polars backend; only None and 'records' are supported.")
         self._lazy = lazy
 
     def format(self):

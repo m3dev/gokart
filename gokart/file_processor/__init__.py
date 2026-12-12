@@ -77,15 +77,18 @@ class JsonFileProcessor(FileProcessor):
 
         Args:
             orient: JSON orientation. 'records' reads/writes a JSON array of records. Use NdjsonFileProcessor for newline-delimited JSON.
+                With the polars backends ('polars' / 'polars-lazy') only None and 'records' are supported;
+                any other value raises ValueError.
             dataframe_type: DataFrame library to use for load() - 'pandas', 'polars', or 'polars-lazy' (default: 'pandas')
         """
         self._orient = orient
         self._dataframe_type = dataframe_type  # Store for tests
 
+        # the other orients are rejected at run time by JsonFileProcessorPolars, so that the error is the same for every caller
         if dataframe_type == 'polars-lazy':
-            self._impl: FileProcessor = JsonFileProcessorPolars(orient=orient, lazy=True)
+            self._impl: FileProcessor = JsonFileProcessorPolars(orient=orient, lazy=True)  # pyright: ignore[reportArgumentType]
         elif dataframe_type == 'polars':
-            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)
+            self._impl = JsonFileProcessorPolars(orient=orient, lazy=False)  # pyright: ignore[reportArgumentType]
         else:
             self._impl = JsonFileProcessorPandas(orient=orient)
 
