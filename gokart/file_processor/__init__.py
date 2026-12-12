@@ -48,7 +48,6 @@ class _BackendDispatchProcessor(FileProcessor):
         pandas_impl: Callable[[], FileProcessor],
         polars_impl: Callable[[bool], FileProcessor],
     ) -> None:
-        self._dataframe_type = dataframe_type
         if dataframe_type in ('polars', 'polars-lazy'):
             self._impl = polars_impl(dataframe_type == 'polars-lazy')
         else:
