@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, Protocol, TypeAlias, TypeVar, cast, get_args, get_origin
 
@@ -25,8 +24,6 @@ class FileLike(Protocol):
 
 
 def add_config(file_path: str) -> None:
-    _, ext = os.path.splitext(file_path)
-    luigi.configuration.core.parser = ext  # pyright: ignore[reportAttributeAccessIssue]
     # luigi only warns and returns False when the file does not exist
     if not cast(Any, luigi.configuration).add_config_path(file_path):
         raise FileNotFoundError(f'luigi config file {file_path} does not exist.')
