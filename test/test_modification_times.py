@@ -123,6 +123,16 @@ def test_common_targets_do_not_read_timestamps() -> None:
     shared.last_modification_time.assert_not_called()
 
 
+def test_shared_target_is_left_out_of_both_sides() -> None:
+    newer_input = _target('newer', datetime(2020, 1, 1, 1, tzinfo=UTC))
+    shared = _target('shared', datetime(2020, 1, 1, tzinfo=UTC))
+    # no output is left after removing the shared target, so the newer input is not compared with it
+    assert TaskOnKart._check_modification_time([newer_input, shared], [shared])
+    # a shared target that is older than the other outputs does not make the check fail either
+    other_output = _target('other', datetime(2020, 1, 1, 2, tzinfo=UTC))
+    assert TaskOnKart._check_modification_time([newer_input, shared], [shared, other_output])
+
+
 @pytest.mark.parametrize('tzinfo', [None, UTC])
 def test_homogeneous_timestamps_at_calendar_boundaries(tzinfo) -> None:
     earlier = _target('earlier', datetime.min.replace(tzinfo=tzinfo))
