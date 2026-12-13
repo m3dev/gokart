@@ -20,6 +20,7 @@ LOCK_REQUEST_TIMEOUT_SECONDS = 10
 LOCK_REQUEST_RETRY_DEADLINE_SECONDS = 30
 OBJECT_STORAGE_SCHEMES = ('gs', 's3')
 REMOVED_TASK_LOCK_OPTIONS = ('redis_host', 'redis_port', 'redis_timeout')
+NO_LOCK_BACKEND_MESSAGE = 'A lock backend must be set when should_lock_run is True. Set `url` in the [gokart_lock] section.'
 
 
 class gokart_lock(luigi.Config):

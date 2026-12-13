@@ -42,6 +42,13 @@ class TestMakeRunLock:
     def test_returns_redis_lock_when_should_lock_run_is_true(self, server: fakeredis.FakeServer, lock_config: Callable[..., None]):
         assert isinstance(make_run_lock(_make_task(lock_config)), RedisRunLock)
 
+    def test_fails_rather_than_locking_on_localhost_when_the_backend_is_gone_at_run(self, lock_config: Callable[..., None]):
+        lock_config(url='gs://bucket/locks')
+        task = _LockedTask(should_lock_run=True)
+        luigi.configuration.get_config().remove_option('gokart_lock', 'url')
+        with pytest.raises(ValueError, match='gokart_lock'):
+            make_run_lock(task)
+
 
 class TestRedisRunLockOptions:
     @pytest.fixture
