@@ -887,9 +887,11 @@ class _TaskWithNonTargetOutput(gokart.TaskOnKart[Any]):
 class TestMisuseRaisesAnExceptionRatherThanAnAssert:
     """Not asserts, which python -O would drop."""
 
-    def test_make_model_target_requires_a_zip_file(self):
+    # 'model.gzip' and 'modelzip' end with 'zip' but are not zip files.
+    @pytest.mark.parametrize('relative_file_path', ['model.pkl', 'model.gzip', 'modelzip', 'model.ZIP'])
+    def test_make_model_target_requires_a_zip_file(self, relative_file_path: str):
         with pytest.raises(ValueError, match='extension must be zip'):
-            _DummyTask().make_model_target('model.pkl', save_function=lambda obj, path: None, load_function=lambda path: None)
+            _DummyTask().make_model_target(relative_file_path, save_function=lambda obj, path: None, load_function=lambda path: None)
 
     def test_load_by_name_requires_a_dict_input(self):
         with pytest.raises(TypeError, match=r'input must be dict\[str, TargetOnKart\]'):

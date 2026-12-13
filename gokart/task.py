@@ -386,14 +386,14 @@ class TaskOnKart(luigi.Task, Generic[T]):
         """
         Make target for models which generate multiple files in saving, e.g. gensim.Word2Vec, Tensorflow, and so on.
 
-        :param relative_file_path: A file path to save.
+        :param relative_file_path: A file path to save. Its extension must be ``.zip``.
         :param save_function: A function to save a model. This takes a model object and a file path.
         :param load_function: A function to load a model. This takes a file path and returns a model object.
         :param use_unique_id: If this is true, add an unique id to a file base name.
         """
-        file_path = os.path.join(self.workspace_directory, relative_file_path)
-        if relative_file_path[-3:] != 'zip':
+        if os.path.splitext(relative_file_path)[1] != '.zip':
             raise ValueError(f'extension must be zip, but {relative_file_path} is passed.')
+        file_path = os.path.join(self.workspace_directory, relative_file_path)
         unique_id = self.make_unique_id() if use_unique_id else None
 
         return make_model_target(
