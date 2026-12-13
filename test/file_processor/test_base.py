@@ -20,6 +20,7 @@ from typing import Any
 import boto3
 import dill  # pyright: ignore[reportMissingTypeStubs]
 import numpy as np
+import pytest
 from luigi import LocalTarget
 from moto import mock_aws
 
@@ -444,3 +445,13 @@ class TestXmlFileProcessor(unittest.TestCase):
         self.assertFalse(file.closed)
         file.buffer.seek(0)
         self.assertEqual(len(list(XmlFileProcessor().load(file.buffer).iter('child'))), 2000)
+
+
+class TestDumpRejectsAnObjectOfTheWrongType:
+    def test_xml(self):
+        with pytest.raises(TypeError, match='requires ET.ElementTree'):
+            XmlFileProcessor().dump({'a': 1}, BytesIO())
+
+    def test_npz(self):
+        with pytest.raises(TypeError, match='requires np.ndarray'):
+            NpzFileProcessor().dump([1, 2], BytesIO())

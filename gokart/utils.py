@@ -27,9 +27,9 @@ class FileLike(Protocol):
 def add_config(file_path: str) -> None:
     _, ext = os.path.splitext(file_path)
     luigi.configuration.core.parser = ext  # pyright: ignore[reportAttributeAccessIssue]
-    # call before asserting, so that the config is still added under `python -O`, which strips assert statements
-    added = cast(Any, luigi.configuration).add_config_path(file_path)
-    assert added
+    # luigi only warns and returns False when the file does not exist
+    if not cast(Any, luigi.configuration).add_config_path(file_path):
+        raise FileNotFoundError(f'luigi config file {file_path} does not exist.')
 
 
 T = TypeVar('T')
@@ -103,7 +103,8 @@ def load_dill_with_pandas_backward_compatibility(file: FileLike) -> Any:
             if e.name != 'pandas':
                 raise
             raise dill_error from None
-        assert file.seekable(), f'{file} is not seekable.'
+        if not file.seekable():
+            raise ValueError(f'{file} is not seekable.') from dill_error
         file.seek(0)
         return pd.read_pickle(file)
 
