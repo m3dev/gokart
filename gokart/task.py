@@ -123,7 +123,9 @@ class TaskOnKart(luigi.Task, Generic[T]):
     modification_time_check: luigi.BoolParameter = luigi.BoolParameter(
         default=False,
         description='If this is true, this task will not run only if all input and output files exist,'
-        ' and all input files are modified before output file are modified.',
+        ' and no input is newer than any output. A target that is both an input and an output is left out of both sides,'
+        ' so that a task that returns one of its inputs as an output is not rerun forever;'
+        ' if no output is left after that, the check passes.',
         significant=False,
     )
     serialized_task_definition_check: luigi.BoolParameter = luigi.BoolParameter(
@@ -312,6 +314,10 @@ class TaskOnKart(luigi.Task, Generic[T]):
         def identity(target: luigi.Target) -> tuple[bool, str]:
             return is_persistent_target(target), target_path(target)
 
+        # WHY: a task may return one of its inputs as an output without rewriting it in run(). complete() cannot tell that
+        # from an in-place update, so such a target is left out of both sides; otherwise the task would never become complete
+        # once another input is newer, and its downstream tasks would fail with "Unfulfilled dependency at run time".
+        # When no output is left, the check passes.
         common_targets = set(map(identity, inputs)) & set(map(identity, outputs))
         input_tasks = [t for t in inputs if identity(t) not in common_targets]
         output_tasks = [t for t in outputs if identity(t) not in common_targets]

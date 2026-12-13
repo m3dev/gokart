@@ -141,6 +141,8 @@ Check modification times
 ------------------------
 
 Set ``modification_time_check=True`` to rerun a task when an input is newer than an output.
+A target that is both an input and an output is left out of both sides, so that a task that returns one of its inputs as an output is not rerun forever.
+As a result, inputs are not compared with such a target. If no other output is left, the check passes.
 When naive and timezone-aware timestamps are mixed, comparisons convert them to UTC instants.
 Naive timestamps are interpreted in the system's local timezone, allowing local, in-memory, S3 and GCS targets to be mixed.
 Custom targets whose timestamps represent another timezone should return timezone-aware ``datetime`` objects.
