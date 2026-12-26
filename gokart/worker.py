@@ -71,8 +71,8 @@ from gokart.conflict_prevention_lock.run_lock import RunLock, RunLockHeartbeat, 
 from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
-from gokart.incremental_scheduler import IncrementalScheduler
 from gokart.parameter import ExplicitBoolParameter
+from gokart.scheduler.incremental import IncrementalScheduler
 
 logger = logging.getLogger(__name__)
 

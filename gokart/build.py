@@ -16,8 +16,8 @@ from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
 from gokart.in_memory.repository import in_memory_scope
-from gokart.incremental_scheduler import IncrementalScheduler
 from gokart.pandas_type_config import PandasTypeConfig
+from gokart.scheduler.incremental import IncrementalScheduler
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str

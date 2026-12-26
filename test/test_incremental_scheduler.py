@@ -7,6 +7,7 @@ import pytest
 
 import gokart
 from gokart.build import GokartBuildError, WorkerSchedulerFactory
+from gokart.scheduler.incremental import IncrementalScheduler
 
 _runs: list[str] = []
 
@@ -287,8 +288,6 @@ def test_recheck_completed_dependency(luigi_config, options, name, expected):
 
 
 def test_shared_chain_registration_scales_linearly():
-    from gokart.incremental_scheduler import IncrementalScheduler
-
     def count_hashes(size):
         calls = 0
 
@@ -339,8 +338,6 @@ def test_yield_rechecks_external_input(options):
 
 
 def test_stale_ready_parent_waits_for_reopened_dependency():
-    from gokart.incremental_scheduler import IncrementalScheduler
-
     scheduler = IncrementalScheduler()
     scheduler.add_task(worker='worker', task_id='child', status='DONE', runnable=False)
     scheduler.add_task(worker='worker', task_id='parent', deps=['child'], priority=10)
@@ -353,8 +350,6 @@ def test_stale_ready_parent_waits_for_reopened_dependency():
 
 
 def test_replaced_dependency_cannot_block_or_reopen_parent():
-    from gokart.incremental_scheduler import IncrementalScheduler
-
     scheduler = IncrementalScheduler()
     scheduler.add_task(worker='worker', task_id='child', status='DONE', runnable=False)
     scheduler.add_task(worker='worker', task_id='parent', deps=['child'])
