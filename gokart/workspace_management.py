@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import itertools
 import os
 import pathlib
 from logging import getLogger
@@ -14,10 +13,17 @@ logger = getLogger(__name__)
 
 
 def _get_all_output_file_paths(task: TaskOnKart[Any]) -> list[str]:
-    # WHY: an in-memory key looks like a file path, but the in-memory output does not use the file there.
-    output_paths = [target_path(t) for t in flatten(task.output()) if is_persistent_target(t)]
-    children = flatten(task.requires())
-    output_paths.extend(itertools.chain.from_iterable([_get_all_output_file_paths(child) for child in children]))
+    output_paths: list[str] = []
+    seen: dict[int, TaskOnKart[Any]] = {}
+    pending = [task]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen[id(current)] = current
+        # WHY: an in-memory key looks like a file path, but the in-memory output does not use the file there.
+        output_paths.extend(target_path(t) for t in flatten(current.output()) if is_persistent_target(t))
+        pending.extend(reversed(flatten(current.requires())))
     return output_paths
 
 
