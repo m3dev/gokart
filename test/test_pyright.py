@@ -57,3 +57,28 @@ class MyTask(gokart.TaskOnKart[str]):
 MyTask()
 """
         self.assertEqual(run_pyright(test_code), [('reportCallIssue', 'foo')])
+
+
+def test_dump_typed_dict():
+    code = """
+from typing import TypedDict
+import gokart
+
+class Outputs(TypedDict):
+    count: int
+    name: str
+
+class Pair(gokart.TaskOnKart[Outputs]):
+    def output(self):
+        return {'count': self.make_target('count.pkl'), 'name': self.make_target('name.pkl')}
+
+    def run(self):
+        self.dump({'count': 2, 'name': 'sample'})
+"""
+    assert run_pyright(code) == []
+    invalid = """
+        self.dump({'count': 2})
+        self.dump({'count': 'two', 'name': 'sample'})
+        self.dump({'count': 2, 'name': 'sample', 'extra': 3})
+"""
+    assert run_pyright(code + invalid) == [('reportArgumentType', 'obj')] * 3

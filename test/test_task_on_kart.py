@@ -916,5 +916,48 @@ def test_empty_dump_error_is_a_value_error_rather_than_an_assertion_error():
     assert not issubclass(EmptyDumpError, AssertionError)
 
 
+class _LoadSource(gokart.TaskOnKart[int]):
+    task_namespace = __name__
+    value: luigi.IntParameter = luigi.IntParameter()
+
+
+class _LoadReader(gokart.TaskOnKart[Any]):
+    task_namespace = __name__
+    sources: tuple[_LoadSource, ...] = ()
+    requires_calls = 0
+
+    def requires(self):
+        self.requires_calls += 1
+        return {'sources': self.sources}
+
+
+class LoadTaskListTest(unittest.TestCase):
+    def test_load_checks_dependencies_once_per_call(self):
+        self._check_dependencies('load')
+
+    def test_load_generator_checks_dependencies_once_per_call(self):
+        self._check_dependencies('load_generator')
+
+    def _check_dependencies(self, api: str):
+        with tempfile.TemporaryDirectory() as workspace:
+            first = _LoadSource(value=1, workspace_directory=workspace)
+            second = _LoadSource(value=2, workspace_directory=workspace)
+            first.dump(1)
+            second.dump(2)
+            reader = _LoadReader(workspace_directory=workspace)
+            reader.sources = (first, second)
+            load = getattr(reader, api)
+
+            self.assertEqual(list(load([])), [])
+            self.assertEqual(reader.requires_calls, 0)
+            self.assertEqual(list(load([second, first, second])), [2, 1, 2])
+            self.assertEqual(reader.requires_calls, 1)
+
+            reader.sources = (first,)
+            with self.assertRaisesRegex(ValueError, 'should be in requires method'):
+                load([first, second])
+            self.assertEqual(reader.requires_calls, 2)
+
+
 if __name__ == '__main__':
     unittest.main()
