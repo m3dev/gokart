@@ -92,6 +92,7 @@ def _make_task_info_tree(task: TaskOnKart[Any], ignore_task_names: list[str] | N
         task_log = dict(task.get_task_log())
         requires: FlattenableItems[RequiredTask] = _make_requires_info(task.requires())
     else:
+        # This TaskInfo is only for simple display, so leave details empty to avoid remote log reads.
         output_paths = []
         params = {}
         processing_time = ''
