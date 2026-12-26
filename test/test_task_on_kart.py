@@ -918,3 +918,38 @@ def test_empty_dump_error_is_a_value_error_rather_than_an_assertion_error():
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class _LoadSource(gokart.TaskOnKart[int]):
+    task_namespace = __name__
+    value = luigi.IntParameter()
+
+
+class _LoadReader(gokart.TaskOnKart[Any]):
+    task_namespace = __name__
+    sources: list[_LoadSource]
+    requires_calls = 0
+
+    def requires(self):
+        self.requires_calls += 1
+        return {'sources': self.sources}
+
+
+@pytest.mark.parametrize('api', ['load', 'load_generator'])
+def test_load_task_list_checks_dependencies_once_per_call(api: str):
+    first, second = _LoadSource(value=1), _LoadSource(value=2)
+    first.dump(1)
+    second.dump(2)
+    reader = _LoadReader()
+    reader.sources = [first, second]
+    load = getattr(reader, api)
+
+    assert list(load([])) == []
+    assert reader.requires_calls == 0
+    assert list(load([second, first, second])) == [2, 1, 2]
+    assert reader.requires_calls == 1
+
+    reader.sources = [first]
+    with pytest.raises(ValueError, match='should be in requires method'):
+        load([first, second])
+    assert reader.requires_calls == 2
