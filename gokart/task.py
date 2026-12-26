@@ -18,6 +18,7 @@ from typing import Any, Generic, Self, TypeVar, cast, overload
 import luigi
 from luigi.parameter import ParameterVisibility
 
+from gokart import parameter
 from gokart._gcs import needs_task_state_labels
 from gokart._pandas import is_pandas_data_frame
 from gokart.conflict_prevention_lock.lock_config import (
@@ -99,19 +100,23 @@ def _event_handler(event: str) -> Callable[[_F], _F]:
 # Cache type identities only: user-defined metaclasses can be unhashable or compare equal.
 _PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, set, frozenset, type(None))))
 _NON_PARAMETER_TYPES = _PLAIN_TYPES.union(map(id, map(type, vars(object).values())), {id(type(cast(object, vars(luigi.Task).get('_abc_impl'))))})
-_LUIGI_PARAMETERS = tuple(
+_STANDARD_PARAMETERS = tuple(
     cast(type[luigi.Parameter[Any]], cls)
-    for cls in vars(luigi.parameter).values()
+    for module in (luigi.parameter, parameter)
+    for cls in vars(module).values()
     if isinstance(cls, type)
-    and cls.__module__ == luigi.parameter.__name__
+    and cls.__module__ == module.__name__
     and getattr(cls, '__get__', None) in (luigi.Parameter.__get__, luigi.OptionalParameter.__get__, luigi.parameter.ChoiceListParameter.__get__)
     and issubclass(cls, luigi.Parameter)
 )
-_CANDIDATE_TYPES = frozenset(map(id, (*_LUIGI_PARAMETERS, staticmethod, classmethod, ExplicitBoolParameter, TaskInstanceParameter, ListTaskInstanceParameter)))
+_CANDIDATE_TYPES = frozenset(map(id, (*_STANDARD_PARAMETERS, staticmethod, classmethod)))
 
 
 @functools.lru_cache(maxsize=128)
 def _parameter_candidates(layout: tuple[tuple[tuple[str, ...], tuple[int, ...]], ...]) -> tuple[str, ...] | None:
+    # Register.task_family calls get_task_namespace during the scan, which can mutate the class.
+    if sum('get_task_namespace' in keys for keys, _ in layout) != 1:
+        return None
     names: set[str] = set()
     for keys, kinds in layout:
         for name, kind in zip(keys, kinds, strict=True):
