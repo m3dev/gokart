@@ -62,11 +62,19 @@ def _make_requires_info(requires: Any) -> FlattenableItems[RequiredTask]:
 
 
 def make_task_info_tree(task: TaskOnKart[Any], ignore_task_names: list[str] | None = None, cache: dict[str, TaskInfo] | None = None) -> TaskInfo:
+    return _make_task_info_tree(task, ignore_task_names, cache={} if cache is None else cache, details=True)
+
+
+def format_task_info_tree(task: TaskOnKart[Any], ignore_task_names: list[str] | None, *, details: bool, abbr: bool) -> str:
+    task_info = _make_task_info_tree(task, ignore_task_names, cache={}, details=details)
+    return make_tree_info(task_info=task_info, indent='', last=True, details=details, abbr=abbr, visited_tasks=set())
+
+
+def _make_task_info_tree(task: TaskOnKart[Any], ignore_task_names: list[str] | None, cache: dict[str, TaskInfo], *, details: bool) -> TaskInfo:
     name = task.__class__.__name__
     unique_id = task.make_unique_id()
 
     # Look up before complete(): it hits remote storage and recurses into requires, and a shared task would repeat both.
-    cache = {} if cache is None else cache
     cache_id = f'{name}_{unique_id}'
     if cache_id in cache:
         return cache[cache_id]
@@ -75,27 +83,33 @@ def make_task_info_tree(task: TaskOnKart[Any], ignore_task_names: list[str] | No
         warnings.filterwarnings(action='ignore', message='Task .* without outputs has no custom complete() method')
         is_task_complete = task.complete()
 
-    output_paths: list[str] = [target_path(t) for t in flatten(task.output())]
-    params = task.get_info(only_significant=True)
-    processing_time = task.get_processing_time()
-    if isinstance(processing_time, float):
-        processing_time = str(processing_time) + 's'
-    is_complete = 'COMPLETE' if is_task_complete else 'PENDING'
-    task_log = dict(task.get_task_log())
-    requires = _make_requires_info(task.requires())
+    if details:
+        output_paths = [target_path(t) for t in flatten(task.output())]
+        params = task.get_info(only_significant=True)
+        processing_time = task.get_processing_time()
+        if isinstance(processing_time, float):
+            processing_time = str(processing_time) + 's'
+        task_log = dict(task.get_task_log())
+        requires: FlattenableItems[RequiredTask] = _make_requires_info(task.requires())
+    else:
+        output_paths = []
+        params = {}
+        processing_time = ''
+        task_log = {}
+        requires = []
 
     children = flatten(task.requires())
     children_task_infos: list[TaskInfo] = []
     for child in children:
         if ignore_task_names is None or child.__class__.__name__ not in ignore_task_names:
-            children_task_infos.append(make_task_info_tree(child, ignore_task_names=ignore_task_names, cache=cache))
+            children_task_infos.append(_make_task_info_tree(child, ignore_task_names, cache, details=details))
     task_info = TaskInfo(
         name=name,
         unique_id=unique_id,
         output_paths=output_paths,
         params=params,
         processing_time=processing_time,
-        is_complete=is_complete,
+        is_complete='COMPLETE' if is_task_complete else 'PENDING',
         task_log=task_log,
         requires=requires,
         children_task_infos=children_task_infos,
