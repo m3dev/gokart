@@ -90,6 +90,7 @@ class WorkerSchedulerFactory:
         self._on_child_process_failure = on_child_process_failure
 
     def create_local_scheduler(self) -> luigi_scheduler.Scheduler:
+        # Pyright checks both assignments against the protocol and narrows local to the concrete return types.
         local: LuigiScheduler
         if self._incremental:
             local = IncrementalScheduler()

@@ -1176,6 +1176,7 @@ class Worker:
 
             try:
                 # TODO: we should obtain the module name from the server!
+                # Narrow the NotRequired keys for Pyright while preserving KeyError for incomplete replies.
                 if 'task_family' not in work:
                     raise KeyError('task_family')
                 if 'task_params' not in work:

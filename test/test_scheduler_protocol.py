@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import Literal
 
 import luigi
@@ -71,15 +72,15 @@ missing_name: PingReply = {"rpc_messages": [{"kwargs": {}}]}
 missing_kwargs: PingReply = {"rpc_messages": [{"name": "set_worker_processes"}]}
 wrong: str = IncrementalScheduler().get_work(worker="w")["n_pending_tasks"]
 """)
-    assert errors[:6] == [
-        ('reportArgumentType', 'task_id'),
-        ('reportArgumentType', 'current_tasks'),
-        ('reportCallIssue', 'runnable'),
-        ('reportArgumentType', 'task'),
-        ('reportArgumentType', 'scheduler'),
-        ('reportArgumentType', 'scheduler'),
-    ]
-    assert [rule for rule, _ in errors[6:]] == ['reportAssignmentType'] * 4
+    diagnostics = Counter((rule, None if rule == 'reportAssignmentType' else parameter) for rule, parameter in errors)
+    assert diagnostics == {
+        ('reportArgumentType', 'task_id'): 1,
+        ('reportArgumentType', 'current_tasks'): 1,
+        ('reportCallIssue', 'runnable'): 1,
+        ('reportArgumentType', 'task'): 1,
+        ('reportArgumentType', 'scheduler'): 2,
+        ('reportAssignmentType', None): 4,
+    }
 
 
 def test_incomplete_batch(monkeypatch: pytest.MonkeyPatch):
