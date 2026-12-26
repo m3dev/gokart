@@ -1389,7 +1389,7 @@ class Worker:
                 self._release_in_memory_outputs(task_id)
 
             # re-add task to reschedule missing dependencies
-            if missing:
+            if missing and not isinstance(self._scheduler, StaticScheduler):
                 reschedule = True
 
                 # keep out of infinite loops by not rescheduling too many times

@@ -17,7 +17,7 @@ class Node(gokart.TaskOnKart[str]):
 
     @property
     def priority(self):
-        return {'fail_first': 20, 'high': 10, 'other': 5}.get(self.name, 0)
+        return {'missing_output': 20, 'fail_first': 20, 'high': 10, 'other': 5}.get(self.name, 0)
 
     def requires(self):
         edges = {
@@ -29,6 +29,8 @@ class Node(gokart.TaskOnKart[str]):
             'blocked': ['fail'],
             'early_failure': ['blocked_first', 'other'],
             'blocked_first': ['fail_first'],
+            'incomplete_root': ['missing_output', 'other'],
+            'missing_output': ['no_output'],
             'cycle': ['cycle', 'other'],
         }
         return [Node(name=n) for n in edges.get(self.name, [])]
@@ -37,7 +39,8 @@ class Node(gokart.TaskOnKart[str]):
         _runs.append(self.name)
         if self.name in ('fail', 'fail_first'):
             raise RuntimeError('failed')
-        self.dump(self.name)
+        if self.name != 'no_output':
+            self.dump(self.name)
 
 
 @pytest.mark.parametrize('options', [{}, {'scheduler': 'static'}])
@@ -171,3 +174,11 @@ def test_worker_config(luigi_config, option):
     luigi_config.set('gokart_worker', option, 'true')
     with pytest.raises(ValueError, match='static'):
         gokart.build(Node(name='root'), scheduler='static', reset_register=False)
+
+
+def test_missing_output_does_not_reschedule_or_abort_independent_tasks():
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(Node(name='incomplete_root'), scheduler='static', reset_register=False)
+    assert error.value.status == luigi.LuigiStatusCode.FAILED
+    assert _runs == ['no_output', 'other']
