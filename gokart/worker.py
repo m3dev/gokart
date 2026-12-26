@@ -165,6 +165,9 @@ class _ExceptionFromChildProcess(NamedTuple):
         return ex
 
 
+_TaskResult = tuple[str, str | None, str | None, list[str], list[tuple[str, str, dict[str, str]]] | None, _ExceptionFromChildProcess | None]
+
+
 # luigi's rpc_message_callback decorator is untyped; declare it as signature-preserving
 _F = TypeVar('_F', bound=Callable[..., Any])
 
@@ -241,6 +244,7 @@ class TaskProcess(_ForkProcess):
         self.task = task
         self.worker_id = worker_id
         self.result_queue = result_queue
+        self.send_result: Callable[[_TaskResult], None] = result_queue.put
         self.status_reporter = status_reporter
         self.worker_timeout = task.worker_timeout if task.worker_timeout is not None else worker_timeout
         self.timeout_time = time.time() + self.worker_timeout if self.worker_timeout else None
@@ -375,7 +379,7 @@ class TaskProcess(_ForkProcess):
                     exception_from_child = _ExceptionFromChildProcess.from_exception(ex)
 
         finally:
-            self.result_queue.put((self.task.task_id, status, expl, missing, new_deps, exception_from_child))
+            self.send_result((self.task.task_id, status, expl, missing, new_deps, exception_from_child))
 
     def _handle_run_exception(self, ex: BaseException) -> str:
         logger.exception('[pid %s] Worker %s failed    %s', os.getpid(), self.worker_id, self.task)
@@ -631,6 +635,7 @@ class Worker:
 
         # Keep info about what tasks are running (could be in other processes)
         self._task_result_queue: multiprocessing.Queue[Any] = _fork_context.Queue()
+        self._local_results: Queue.SimpleQueue[_TaskResult] = Queue.SimpleQueue()
         self._running_tasks: dict[str, TaskProcess] = {}
         self._idle_since: datetime.datetime | None = None
 
@@ -1264,6 +1269,8 @@ class Worker:
 
         task_process = self._create_task_process(task)
 
+        if not task_process.use_multiprocessing and self.worker_processes == 1 and not self._running_tasks:
+            task_process.send_result = self._local_results.put
         self._running_tasks[task_id] = task_process
 
         if task_process.use_multiprocessing:
@@ -1362,6 +1369,11 @@ class Worker:
             logger.info(error_msg)
             self._task_result_queue.put((task_id, FAILED, error_msg, [], [], None))
 
+    def _get_task_result(self) -> tuple[Any, ...]:
+        if not self._local_results.empty():
+            return self._local_results.get_nowait()
+        return cast(_TaskResult, self._task_result_queue.get(timeout=self._config.wait_interval))
+
     def _handle_next_task(self) -> None:
         """
         We have to catch three ways a task can be "done":
@@ -1376,7 +1388,7 @@ class Worker:
             self._purge_children()  # Deal with subprocess failures
 
             try:
-                task_id, status, expl, missing, new_requirements, exception_from_child = self._task_result_queue.get(timeout=self._config.wait_interval)
+                task_id, status, expl, missing, new_requirements, exception_from_child = self._get_task_result()
             except Queue.Empty:
                 return
 
