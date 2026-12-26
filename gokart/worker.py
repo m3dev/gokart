@@ -230,6 +230,7 @@ class TaskProcess(_ForkProcess):
         check_complete_on_run: bool = False,
         task_completion_cache: dict[str, Any] | None = None,
         task_completion_check_at_run: bool = True,
+        check_yield: Callable[[str, int, list[Task]], None] | None = None,
     ) -> None:
         super().__init__()
         self.task = task
@@ -243,6 +244,7 @@ class TaskProcess(_ForkProcess):
         self.check_complete_on_run = check_complete_on_run
         self.task_completion_cache = task_completion_cache
         self.task_completion_check_at_run = task_completion_check_at_run
+        self.check_yield = check_yield
 
         # completeness check using the cache
         self.check_complete: Callable[[Task], bool] = functools.partial(cast(Any, luigi.worker).check_complete_cached, completion_cache=task_completion_cache)
@@ -264,6 +266,7 @@ class TaskProcess(_ForkProcess):
             return None
 
         next_send = None
+        position = 0
         while True:
             try:
                 if next_send is None:
@@ -279,13 +282,14 @@ class TaskProcess(_ForkProcess):
 
             if not cast(Any, requires).complete(self.check_complete):
                 # not all requirements are complete, return them which adds them to the tree
-                new_deps = [
-                    (t.task_module, t.task_family, cast(dict[str, str], t.to_str_params())) for t in cast(list[Task], cast(Any, requires).flat_requirements)
-                ]
-                return new_deps
+                tasks = cast(list[Task], cast(Any, requires).flat_requirements)
+                if self.check_yield is not None:
+                    self.check_yield(self.task.task_id, position, tasks)
+                return [(t.task_module, t.task_family, cast(dict[str, str], t.to_str_params())) for t in tasks]
 
             # get the next generator result
             next_send = cast(Any, requires.paths)
+            position += 1
 
     def run(self) -> None:
         logger.info('[pid %s] Worker %s running   %s', os.getpid(), self.worker_id, self.task)
@@ -609,6 +613,7 @@ class Worker:
 
         self.unfulfilled_counts: dict[str, int] = collections.defaultdict(int)
 
+        self._yield_attempts: dict[str, collections.Counter[tuple[int, frozenset[str]]]] = collections.defaultdict(collections.Counter)
         self._output_release_tracker = OutputReleaseTracker()
 
         # note that ``signal.signal(signal.SIGUSR1, fn)`` only works inside the main execution thread, which is why we
@@ -829,6 +834,7 @@ class Worker:
         cast(Any, notifications).send_error_email(subject, error_message)
 
     def _already_scheduled(self, task: Task) -> bool:
+        # Re-registering a failed task through a new branch would implicitly retry it.
         return (
             isinstance(self._scheduler, IncrementalScheduler)
             and task.task_id in self._scheduled_tasks
@@ -1290,6 +1296,13 @@ class Worker:
         run_lock.release()
         self._scheduled_tasks[task_id]._run_lock_held = False  # pyright: ignore[reportAttributeAccessIssue]
 
+    def _check_yield(self, task_id: str, position: int, dependencies: list[Task]) -> None:
+        attempts = self._yield_attempts[task_id]
+        key = (position, frozenset(dep.task_id for dep in dependencies))
+        if attempts[key] > self._config.max_reschedules:
+            raise RuntimeError(f'Yielded dependencies made no progress for {task_id}')
+        attempts[key] += 1
+
     def _create_task_process(self, task: Any):
         message_queue: Any = _fork_context.Queue() if task.accepts_messages else None
         reporter = luigi.worker.TaskStatusReporter(self._scheduler, task.task_id, self._id, message_queue)
@@ -1306,6 +1319,7 @@ class Worker:
             check_complete_on_run=self._config.check_complete_on_run,
             task_completion_cache=self._task_completion_cache,
             task_completion_check_at_run=self._config.task_completion_check_at_run,
+            check_yield=self._check_yield if isinstance(self._scheduler, IncrementalScheduler) else None,
         )
 
     def _purge_children(self) -> None:
@@ -1389,6 +1403,8 @@ class Worker:
             )
 
             self._running_tasks.pop(task_id)
+            if not new_deps:
+                self._yield_attempts.pop(task_id, None)
             self._release_run_lock(task_id)
             if status == DONE:
                 self._release_in_memory_outputs(task_id)

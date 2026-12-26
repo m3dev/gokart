@@ -174,7 +174,7 @@ class Dynamic(Node):
 
     def run(self):
         _runs.append(self.name)
-        if self.name in ('stalled', 'loop', 'mutual') and _runs.count(self.name) > 2:
+        if self.name in ('stalled', 'loop', 'mutual') and _runs.count(self.name) > 3:
             raise AssertionError('Unexpected restart')
         if self.name == 'sequence':
             first = yield Node(name='first_item')
@@ -202,6 +202,8 @@ class DynamicRoot(Node):
     def requires(self):
         if self.name == 'promote_root':
             return [Node(name='low'), Node(name='other'), Dynamic(name='promote')]
+        if self.name == 'stalled_root':
+            return [Dynamic(name='stalled'), Node(name='other')]
         if self.name == 'broken_root':
             return [Dynamic(name='broken'), Node(name='other')]
         return [Dynamic(name='single'), Dynamic(name='second')]
@@ -247,10 +249,59 @@ def test_yield_failure(options):
     assert _runs == ['broken', 'fail', 'other']
 
 
-@pytest.mark.parametrize('name', ['loop', 'mutual', 'stalled'])
+class Recomputed(Node):
+    def complete(self):
+        return _runs.count(self.name) >= _runs.count('invalidate') + 1
+
+
+class RepeatedYield(Node):
+    def run(self):
+        _runs.append('parent')
+        child = Recomputed(name='child')
+        if self.name == 'refresh_first' and _runs.count('parent') == 2:
+            _runs.append('invalidate')
+        target = yield child
+        for step in range(1, 3):
+            if step > _runs.count('invalidate'):
+                _runs.append('invalidate')
+            target = yield child
+        self.dump(target.load())
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_recompute_same_id_at_later_yields(luigi_config, options):
+    luigi_config.set('scheduler', 'stable_done_cooldown_secs', '0')
+    _runs.clear()
+    assert gokart.build(RepeatedYield(name='repeat'), reset_register=False, **options) == 'child'
+    assert _runs.count('child') == 3
+    assert _runs.count('parent') == 4
+
+
+def test_recompute_same_id_after_invalidation_at_first_yield():
+    _runs.clear()
+    assert gokart.build(RepeatedYield(name='refresh_first'), scheduler='incremental', reset_register=False) == 'child'
+    assert _runs.count('child') == 3
+
+
+@pytest.mark.parametrize('limit', [0, 1])
+def test_stalled_yield_fails_parent_and_continues_independent_branch(luigi_config, limit):
+    luigi_config.set('gokart_worker', 'max_reschedules', str(limit))
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(DynamicRoot(name='stalled_root'), scheduler='incremental', reset_register=False)
+    assert error.value.status == luigi.LuigiStatusCode.FAILED
+    failures = error.value.raised_exceptions[Dynamic(name='stalled').make_unique_id()]
+    assert len(failures) == 1
+    assert 'no progress' in str(failures[0])
+    assert _runs.count('no_output') == limit + 1
+    assert 'stalled_root' not in _runs
+    assert _runs[-1] == 'other'
+
+
+@pytest.mark.parametrize('name', ['loop', 'mutual'])
 def test_invalid_yield_stops(name):
     _runs.clear()
-    with pytest.raises(ValueError, match='cycle|progress'):
+    with pytest.raises(ValueError, match='cycle'):
         gokart.build(Dynamic(name=name), scheduler='incremental', reset_register=False)
     assert _runs.count(name) <= 2
 

@@ -1,3 +1,7 @@
+"""Luigi's add_task updates _state and calls _update_priority after creating dependency records.
+Dispatch consumes task.deps, and reopening DONE tasks requires stable_done_cooldown_secs=0.
+"""
+
 from __future__ import annotations
 
 import heapq
@@ -17,7 +21,6 @@ class IncrementalScheduler(Scheduler):
         self._dependents: dict[str, set[str]] = defaultdict(set)
         self._changed: set[str] = set()
         self._worker_bound = False
-        self._yielded: dict[str, set[str]] = defaultdict(set)
 
     def bind_worker(self) -> None:
         if self._worker_bound:
@@ -78,19 +81,12 @@ class IncrementalScheduler(Scheduler):
             for parent_id in self._dependents.get(task_id, ()):
                 self._remaining[parent_id] += -1 if done else 1
                 self._enqueue(state.get_task(parent_id))
-        if done:
-            self._yielded.pop(task_id, None)
-        elif task.status == PENDING and kwargs['worker'] in task.workers:
+        if task.status == PENDING and kwargs['worker'] in task.workers:
             self._remaining[task_id] = sum(not self.is_done(dep) for dep in task.deps)
             if task.deps:
                 self._changed.add(task_id)
                 for dep in task.deps:
                     self._dependents[dep].add(task_id)
-            if new_deps := kwargs.get('new_deps'):
-                previous = self._yielded[task.id]
-                if previous.issuperset(new_deps):
-                    raise ValueError(f'Yielded dependencies made no progress for {task.id}')
-                previous.update(new_deps)
             self._enqueue(task)
 
     def get_work(
