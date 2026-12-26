@@ -24,8 +24,13 @@ class WorkReply(PendingReply):
     batch_task_ids: NotRequired[list[str]]
 
 
+class RpcMessage(TypedDict):
+    name: str
+    kwargs: dict[str, object]
+
+
 class PingReply(TypedDict):
-    rpc_messages: list[dict[str, object]]
+    rpc_messages: list[RpcMessage]
 
 
 class TaskUpdate(TypedDict, total=False):

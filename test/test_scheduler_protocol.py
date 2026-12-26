@@ -33,7 +33,7 @@ from luigi.scheduler import Scheduler
 from luigi.task import Task
 from gokart.build import WorkerSchedulerFactory
 from gokart.scheduler.incremental import IncrementalScheduler
-from gokart.scheduler.protocol import SchedulerProtocol
+from gokart.scheduler.protocol import PingReply, SchedulerProtocol
 from gokart.worker import Worker
 
 def check(s: SchedulerProtocol | Scheduler, task: Task) -> bool:
@@ -41,6 +41,7 @@ def check(s: SchedulerProtocol | Scheduler, task: Task) -> bool:
     with worker:
         return worker.add(task, False, 0) and worker.run()
 
+reply: PingReply = {"rpc_messages": [{"name": "set_worker_processes", "kwargs": {"n": 1}}]}
 check(Scheduler(), Task())
 check(IncrementalScheduler(), Task())
 Worker(scheduler=IncrementalScheduler())
@@ -52,7 +53,7 @@ def test_scheduler_contract_errors():
     errors = run_pyright("""
 from gokart.build import WorkerSchedulerFactory
 from gokart.scheduler.incremental import IncrementalScheduler
-from gokart.scheduler.protocol import LuigiScheduler, SchedulerProtocol, WorkReply
+from gokart.scheduler.protocol import LuigiScheduler, PingReply, SchedulerProtocol, WorkReply
 from gokart.worker import Worker
 
 def check(s: SchedulerProtocol):
@@ -66,6 +67,8 @@ def incomplete(s: LuigiScheduler):
 
 Worker(scheduler=object())
 missing: WorkReply = {"running_tasks": [], "n_pending_tasks": 0, "n_unique_pending": 0}
+missing_name: PingReply = {"rpc_messages": [{"kwargs": {}}]}
+missing_kwargs: PingReply = {"rpc_messages": [{"name": "set_worker_processes"}]}
 wrong: str = IncrementalScheduler().get_work(worker="w")["n_pending_tasks"]
 """)
     assert errors[:6] == [
@@ -76,7 +79,7 @@ wrong: str = IncrementalScheduler().get_work(worker="w")["n_pending_tasks"]
         ('reportArgumentType', 'scheduler'),
         ('reportArgumentType', 'scheduler'),
     ]
-    assert [rule for rule, _ in errors[6:]] == ['reportAssignmentType', 'reportAssignmentType']
+    assert [rule for rule, _ in errors[6:]] == ['reportAssignmentType'] * 4
 
 
 def test_incomplete_batch(monkeypatch: pytest.MonkeyPatch):

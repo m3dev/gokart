@@ -73,7 +73,7 @@ from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetE
 from gokart.in_memory.target import InMemoryTarget
 from gokart.parameter import ExplicitBoolParameter
 from gokart.scheduler.incremental import IncrementalScheduler
-from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
+from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
 
 logger = logging.getLogger(__name__)
 
@@ -1547,10 +1547,9 @@ class Worker:
 
         return self.run_succeeded
 
-    def _handle_rpc_message(self, message: dict[str, Any]) -> None:
+    def _handle_rpc_message(self, message: RpcMessage) -> None:
         logger.info(f'Worker {self._id} got message {message}')
 
-        # the message is a dict {'name': <function_name>, 'kwargs': <function_kwargs>}
         name = message['name']
         kwargs = message['kwargs']
 
