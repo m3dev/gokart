@@ -8,6 +8,7 @@ from luigi.task import task_id_str
 from luigi.task_register import Register
 
 from gokart import TaskOnKart
+from gokart.parameter import ByteSizeParameter, OptionalByteSizeParameter, ZonedDateSecondParameter
 from gokart.task import _parameter_candidates
 
 
@@ -16,6 +17,9 @@ def test_repeated_calls_reuse_candidate_names():
         number = luigi.IntParameter()
         date = luigi.DateParameter()
         option = luigi.OptionalIntParameter()
+        size = ByteSizeParameter()
+        limit = OptionalByteSizeParameter()
+        timestamp = ZonedDateSecondParameter()
 
     CandidateTask.get_params()
 
@@ -150,3 +154,15 @@ def test_classmethod_wrapping_descriptor():
 
     actual = WrappedTask.get_params()
     assert [name for name, _ in actual] == [name for name, _ in luigi.Task.get_params.__func__(WrappedTask)]
+
+
+def test_task_namespace_can_change_later_parameter():
+    class NamespaceTask(TaskOnKart[int]):
+        z = None
+
+        @classmethod
+        def get_task_namespace(cls):
+            cls.z = luigi.IntParameter()
+            return __name__
+
+    assert 'z' in dict(NamespaceTask.get_params())
