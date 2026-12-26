@@ -469,11 +469,8 @@ class TaskOnKart(luigi.Task, Generic[T]):
             output = self.output()
             if isinstance(output, dict) and isinstance(obj, dict):
                 values = cast(dict[object, object], obj)
-                targets = self._validate_dump_targets(values, cast(dict[object, object], output))
-                for key, item in targets.items():
-                    value = values[key]
-                    self._check_dump_value(value)
-                    self._dump_one(value, item, custom_labels)
+                items = self._validate_dump_items(values, cast(dict[object, object], output))
+                self._dump_items(items, custom_labels)
                 return
             if not isinstance(output, TargetOnKart):
                 raise TypeError(f'output must be TargetOnKart, but {type(output)} is passed.')
@@ -481,41 +478,44 @@ class TaskOnKart(luigi.Task, Generic[T]):
         elif isinstance(target, str):
             target = self._get_named_output_target(target)
 
-        self._dump_one(obj, target, custom_labels)
+        self._dump_items([(obj, target)], custom_labels)
 
     def _check_dump_value(self, obj: object) -> None:
         PandasTypeConfigMap().check(obj, task_namespace=self.task_namespace)
         if self.fail_on_empty_dump and _is_empty_data_frame(obj):
             raise EmptyDumpError()
 
-    @staticmethod
-    def _validate_dump_targets(values: dict[object, object], output: dict[object, object]) -> dict[str, TargetOnKart]:
+    def _validate_dump_items(self, values: dict[object, object], output: dict[object, object]) -> list[tuple[object, TargetOnKart]]:
         if values.keys() != output.keys():
-            raise ValueError(f'dump keys must match output keys: missing={output.keys() - values.keys()}, extra={values.keys() - output.keys()}')
-        targets: dict[str, TargetOnKart] = {}
+            missing = sorted(output.keys() - values.keys(), key=repr)
+            extra = sorted(values.keys() - output.keys(), key=repr)
+            raise ValueError(f'dump keys must match output keys: missing={missing}, extra={extra}')
+        items: list[tuple[object, TargetOnKart]] = []
         for key, item in output.items():
             if not isinstance(key, str):
                 raise TypeError(f'output keys must be strings, got {key!r}.')
             if not isinstance(item, TargetOnKart):
                 raise TypeError(f'output must be dict[str, TargetOnKart], but output[{key!r}] is {type(item)}.')
-            targets[key] = item
-        return targets
+            items.append((values[key], item))
+        for value, _ in items:
+            self._check_dump_value(value)
+        return items
 
-    def _dump_one(self, obj: object, output_target: TargetOnKart, custom_labels: dict[str, Any] | None) -> None:
-        # WHY: labels are only attached on gs:// non-log paths of files (an in-memory key may also start with gs://),
-        # and computing them (output() rebuilds, serialize) is costly.
+    def _dump_items(self, items: Iterable[tuple[object, TargetOnKart]], custom_labels: dict[str, Any] | None) -> None:
         task_params: dict[str, str] | None = None
         required_task_outputs: FlattenableItems[RequiredTaskOutput] | None = None
-        if output_target.is_persistent() and needs_task_state_labels(output_target.path()):
-            task_params = cast(dict[str, str], super().to_str_params(only_significant=True, only_public=True))
-            required_task_outputs = self._get_required_task_outputs()
+        for value, target in items:
+            needs_labels = target.is_persistent() and needs_task_state_labels(target.path())
+            if needs_labels and task_params is None:
+                task_params = cast(dict[str, str], super().to_str_params(only_significant=True, only_public=True))
+                required_task_outputs = self._get_required_task_outputs()
 
-        output_target.dump(
-            obj,
-            task_params=task_params,
-            custom_labels=custom_labels,
-            required_task_outputs=required_task_outputs,
-        )
+            target.dump(
+                value,
+                task_params=task_params if needs_labels else None,
+                custom_labels=custom_labels,
+                required_task_outputs=required_task_outputs if needs_labels else None,
+            )
 
     def _get_required_task_outputs(self) -> FlattenableItems[RequiredTaskOutput] | None:
         # WHY: the key of an in-memory output looks like a file path (it may start with gs://), but nothing is stored there.

@@ -88,7 +88,8 @@ Use a ``TypedDict`` to check the keys and value types statically.
 
 
 Missing or extra keys raise ``ValueError`` before any writes. Each output must be a ``TargetOnKart`` under a string key.
-Values are checked and written in output order. If a later check or write fails, earlier writes remain.
+All values pass the configured DataFrame checks before writing starts. Writes proceed in output order.
+If a write fails, earlier writes remain.
 To write one entry, use ``self.dump(2, target='count')``. A single target stores a dictionary as one value.
 
 
