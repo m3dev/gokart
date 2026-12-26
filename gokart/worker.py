@@ -72,6 +72,7 @@ from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
 from gokart.parameter import ExplicitBoolParameter
+from gokart.static_scheduler import StaticScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,7 @@ class TaskProcess(_ForkProcess):
         check_complete_on_run: bool = False,
         task_completion_cache: dict[str, Any] | None = None,
         task_completion_check_at_run: bool = True,
+        allow_dynamic: bool = True,
     ) -> None:
         super().__init__()
         self.task = task
@@ -242,6 +244,7 @@ class TaskProcess(_ForkProcess):
         self.check_complete_on_run = check_complete_on_run
         self.task_completion_cache = task_completion_cache
         self.task_completion_check_at_run = task_completion_check_at_run
+        self.allow_dynamic = allow_dynamic
 
         # completeness check using the cache
         self.check_complete: Callable[[Task], bool] = functools.partial(cast(Any, luigi.worker).check_complete_cached, completion_cache=task_completion_cache)
@@ -261,6 +264,9 @@ class TaskProcess(_ForkProcess):
 
         if not isinstance(task_gen, collections.abc.Generator):
             return None
+
+        if not self.allow_dynamic:
+            raise ValueError('The static scheduler does not support dynamic dependencies')
 
         next_send = None
         while True:
@@ -571,6 +577,8 @@ class Worker:
         if scheduler is None:
             scheduler = Scheduler()
 
+        if isinstance(scheduler, StaticScheduler):
+            scheduler.bind_worker()
         self.worker_processes = int(worker_processes)
         self._worker_info = self._generate_worker_info()
         if config is None:
@@ -726,6 +734,12 @@ class Worker:
         if not isinstance(task, Task):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise luigi.worker.TaskException(f'Can not schedule non-task {task}')
 
+        if isinstance(self._scheduler, StaticScheduler):
+            if inspect.isgeneratorfunction(inspect.unwrap(task.run)):
+                raise ValueError('The static scheduler does not support dynamic dependencies')
+            if task.batchable or task.accepts_messages or (task.worker_timeout if task.worker_timeout is not None else self._config.timeout):
+                raise ValueError('The static scheduler does not support batching, messages or worker timeouts')
+
         if not task.initialized():
             # we can't get the repr of it since it's not initialized...
             raise luigi.worker.TaskException(
@@ -826,6 +840,15 @@ class Worker:
 
         Returns True if task and its dependencies were successfully scheduled or completed before.
         """
+        if isinstance(self._scheduler, StaticScheduler) and (
+            self.worker_processes != 1
+            or self._assistant
+            or multiprocess
+            or self._config.force_multiprocessing
+            or self._config.keep_alive
+            or self._config.retry_external_tasks
+        ):
+            raise ValueError('The static scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
         if self._first_task is None and hasattr(task, 'task_id'):
             self._first_task = task.task_id
         self.add_succeeded = True
@@ -1277,6 +1300,7 @@ class Worker:
             check_complete_on_run=self._config.check_complete_on_run,
             task_completion_cache=self._task_completion_cache,
             task_completion_check_at_run=self._config.task_completion_check_at_run,
+            allow_dynamic=not isinstance(self._scheduler, StaticScheduler),
         )
 
     def _purge_children(self) -> None:
