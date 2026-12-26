@@ -170,7 +170,8 @@ class TestReleaseInMemoryOutput:
         assert len(_yield_task_runs) == 1
 
     @pytest.mark.parametrize('cache_task_completion', [False, True])
-    def test_outputs_are_kept_when_a_decorated_run_may_yield_dynamic_dependencies(self, cache_task_completion: bool) -> None:
+    @pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+    def test_outputs_are_kept_when_a_decorated_run_may_yield_dynamic_dependencies(self, options, cache_task_completion: bool) -> None:
         _yield_task_runs.clear()
         a = _InMemoryTask(name='a')
         task = _DecoratedYieldTask(static=_InMemoryTask(name='b', upstream=[a]), dynamic=a)
@@ -178,12 +179,14 @@ class TestReleaseInMemoryOutput:
         config = get_config()
         config.set('gokart_worker', 'cache_task_completion', str(cache_task_completion))
         try:
-            assert gokart.build(task, reset_register=False) == 'baa'
+            assert gokart.build(task, reset_register=False, **options) == 'baa'
         finally:
             config.remove_option('gokart_worker', 'cache_task_completion')
         assert len(_yield_task_runs) == 1
 
-    def test_released_output_is_recomputed_when_required_by_an_undetected_yield(self) -> None:
+    @pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+    def test_released_output_is_recomputed_when_required_by_an_undetected_yield(self, options) -> None:
+        _yield_task_runs.clear()
         a = _InMemoryTask(name='a')
         task = _HelperYieldTask(static=_InMemoryTask(name='b', upstream=[a]), dynamic=a)
 
@@ -192,10 +195,12 @@ class TestReleaseInMemoryOutput:
         # WHY: the scheduler refuses to re-run a DONE task for 10 seconds by default.
         config.set('scheduler', 'stable_done_cooldown_secs', '0')
         try:
-            assert gokart.build(task, reset_register=False) == 'baa'
+            assert gokart.build(task, reset_register=False, **options) == 'baa'
         finally:
             config.remove_option('gokart_worker', 'cache_task_completion')
             config.remove_option('scheduler', 'stable_done_cooldown_secs')
+        assert _in_memory_task_runs == ['a', 'b', 'a']
+        assert len(_yield_task_runs) == 2
 
     @pytest.mark.parametrize('check', ['strict_check', 'modification_time_check'])
     def test_outputs_are_kept_when_complete_checks_dependencies(self, check: str) -> None:

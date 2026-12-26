@@ -16,8 +16,8 @@ from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
 from gokart.in_memory.repository import in_memory_scope
+from gokart.incremental_scheduler import IncrementalScheduler
 from gokart.pandas_type_config import PandasTypeConfig
-from gokart.static_scheduler import StaticScheduler
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
@@ -80,21 +80,21 @@ class WorkerProtocol(Protocol):
 
 class WorkerSchedulerFactory:
     def __init__(
-        self, on_child_process_failure: Callable[[Task, BaseException], None] | None = None, *, scheduler: Literal['luigi', 'static'] = 'luigi'
+        self, on_child_process_failure: Callable[[Task, BaseException], None] | None = None, *, scheduler: Literal['luigi', 'incremental'] = 'luigi'
     ) -> None:
-        if scheduler not in ('luigi', 'static'):
+        if scheduler not in ('luigi', 'incremental'):
             raise ValueError(f'Unknown scheduler: {scheduler}')
-        self._static = scheduler == 'static'
+        self._incremental = scheduler == 'incremental'
         self._on_child_process_failure = on_child_process_failure
 
     def create_local_scheduler(self) -> scheduler.Scheduler:
-        if self._static:
-            return StaticScheduler()
+        if self._incremental:
+            return IncrementalScheduler()
         return scheduler.Scheduler(prune_on_get_work=True, record_task_history=False)
 
     def create_remote_scheduler(self, url: str) -> rpc.RemoteScheduler:
-        if self._static:
-            raise ValueError('The static scheduler is local only')
+        if self._incremental:
+            raise ValueError('The incremental scheduler is local only')
         return rpc.RemoteScheduler(url)
 
     def create_worker(self, scheduler: scheduler.Scheduler, worker_processes: int, assistant: bool = False) -> WorkerProtocol:
@@ -174,7 +174,7 @@ def build(
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     *,
-    scheduler: Literal['luigi', 'static'] = 'luigi',
+    scheduler: Literal['luigi', 'incremental'] = 'luigi',
     **env_params: Any,
 ) -> T: ...
 
@@ -187,7 +187,7 @@ def build(
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     *,
-    scheduler: Literal['luigi', 'static'] = 'luigi',
+    scheduler: Literal['luigi', 'incremental'] = 'luigi',
     **env_params: Any,
 ) -> None: ...
 
@@ -199,15 +199,17 @@ def build(
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     *,
-    scheduler: Literal['luigi', 'static'] = 'luigi',
+    scheduler: Literal['luigi', 'incremental'] = 'luigi',
     **env_params: Any,
 ) -> T | None:
     """
     Run gokart task for local interpreter.
     Sharing the most of its parameters with luigi.build (see https://luigi.readthedocs.io/en/stable/api/luigi.html?highlight=build#luigi.build)
 
-    Use ``gokart.build(task, scheduler="static")`` for a static DAG with one local worker.
-    It runs tasks once, without dynamic dependencies, parallel scheduling, batching, resources, retries, or worker timeouts.
+    Use ``gokart.build(task, scheduler="incremental")`` for static or yielded dependencies with one local worker.
+    Use ``reset_register=False`` to keep yielded task classes registered for Luigi's task loader.
+    Tasks restart after incomplete yields. Cycles and repeated yields without progress raise ValueError.
+    Parallel scheduling, batching, resources, retries, scheduler messages and worker timeouts are unsupported.
     """
     if reset_register:
         _reset_register()

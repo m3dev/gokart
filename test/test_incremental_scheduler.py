@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+from typing import Any
+
+import luigi
+import pytest
+
+import gokart
+from gokart.build import GokartBuildError, WorkerSchedulerFactory
+
+_runs: list[str] = []
+
+
+class Node(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    name: luigi.Parameter = luigi.Parameter()
+
+    @property
+    def priority(self):
+        return {'missing_output': 20, 'fail_first': 20, 'high': 10, 'other': 5}.get(self.name, 0)
+
+    def requires(self) -> Any:
+        edges = {
+            'root': ['low', 'other', 'high', 'cached'],
+            'low': ['shared'],
+            'high': ['middle'],
+            'middle': ['shared', 'shared'],
+            'failed_root': ['blocked', 'other'],
+            'blocked': ['fail'],
+            'early_failure': ['blocked_first', 'other'],
+            'blocked_first': ['fail_first'],
+            'incomplete_root': ['missing_output', 'other'],
+            'missing_output': ['no_output'],
+            'cycle': ['cycle', 'other'],
+        }
+        return [Node(name=n) for n in edges.get(self.name, [])]
+
+    def run(self) -> Any:
+        _runs.append(self.name)
+        if self.name in ('fail', 'fail_first'):
+            raise RuntimeError('failed')
+        if self.name != 'no_output':
+            self.dump(self.name)
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_static_dag(options):
+    _runs.clear()
+    Node(name='cached').dump('cached')
+    assert gokart.build(Node(name='root'), reset_register=False, **options) == 'root'
+    assert _runs == ['shared', 'middle', 'high', 'other', 'low', 'root']
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize(('root', 'expected'), [('failed_root', ['other', 'fail']), ('early_failure', ['fail_first', 'other'])])
+def test_failure_blocks_only_dependents(options, root, expected):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(Node(name=root), reset_register=False, **options)
+    assert error.value.status == luigi.LuigiStatusCode.FAILED
+    assert _runs == expected
+
+
+class Resource(Node):
+    def process_resources(self):
+        return {'gpu': 1}
+
+
+class Batched(Node):
+    size = luigi.IntParameter(default=1, batch_method=max)
+
+
+@pytest.mark.parametrize('task_type', [Resource, Batched])
+def test_unsupported_task(task_type):
+    _runs.clear()
+    with pytest.raises(ValueError, match='incremental'):
+        gokart.build(task_type(name='root'), scheduler='incremental', reset_register=False)
+    assert not _runs
+
+
+@pytest.mark.parametrize('options', [{'workers': 2}, {'workers': 0}, {'assistant': True}, {'parallel_scheduling': True, 'parallel_scheduling_processes': 1}])
+def test_unsupported_options(options):
+    _runs.clear()
+    with pytest.raises(ValueError, match='incremental'):
+        gokart.build(Node(name='root'), scheduler='incremental', reset_register=False, **options)
+    assert not _runs
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_completed_root(options):
+    _runs.clear()
+    root = Node(name='root')
+    root.dump('existing')
+    assert gokart.build(root, reset_register=False, **options) == 'existing'
+    assert not _runs
+
+
+class Missing(luigi.ExternalTask):
+    def complete(self):
+        return False
+
+
+class NeedsExternal(gokart.TaskOnKart[str]):
+    def requires(self) -> Any:
+        return Missing()
+
+    def run(self):
+        _runs.append('external')
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_missing_external(options):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(NeedsExternal(), reset_register=False, **options)
+    assert error.value.status == luigi.LuigiStatusCode.MISSING_EXT
+    assert not _runs
+
+
+def test_cycle_rejected_before_running():
+    _runs.clear()
+    with pytest.raises(ValueError, match='cycle'):
+        gokart.build(Node(name='cycle'), scheduler='incremental', reset_register=False)
+    assert not _runs
+
+
+class Retry(Node):
+    @property
+    def retry_count(self) -> Any:
+        return 2
+
+
+def test_retry_policy_rejected():
+    _runs.clear()
+    with pytest.raises(ValueError, match='incremental'):
+        gokart.build(Retry(name='retry'), scheduler='incremental', reset_register=False)
+    assert not _runs
+
+
+def test_reject_remote_scheduler():
+    with pytest.raises(ValueError, match='local'):
+        WorkerSchedulerFactory(scheduler='incremental').create_remote_scheduler('')
+
+
+def test_reject_shared_scheduler():
+    factory = WorkerSchedulerFactory(scheduler='incremental')
+    scheduler = factory.create_local_scheduler()
+    with factory.create_worker(scheduler, 1) as first:
+        first.add(Node(name='first'))
+        with pytest.raises(ValueError, match='one local worker'), factory.create_worker(scheduler, 1) as second:
+            second.add(Node(name='second'))
+
+
+@pytest.mark.parametrize('option', ['force_multiprocessing', 'keep_alive', 'retry_external_tasks'])
+def test_worker_config(luigi_config, option):
+    luigi_config.set('gokart_worker', option, 'true')
+    with pytest.raises(ValueError, match='incremental'):
+        gokart.build(Node(name='root'), scheduler='incremental', reset_register=False)
+
+
+def test_missing_output_does_not_reschedule_or_abort_independent_tasks():
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(Node(name='incomplete_root'), scheduler='incremental', reset_register=False)
+    assert error.value.status == luigi.LuigiStatusCode.FAILED
+    assert _runs == ['no_output', 'other']
+
+
+class Dynamic(Node):
+    @property
+    def priority(self):
+        return 20 if self.name != 'second' else 15
+
+    def run(self):
+        _runs.append(self.name)
+        if self.name in ('stalled', 'loop', 'mutual') and _runs.count(self.name) > 2:
+            raise AssertionError('Unexpected restart')
+        if self.name == 'sequence':
+            first = yield Node(name='first_item')
+            second = yield Node(name='second_item')
+            result = first.load() + second.load()
+        elif self.name == 'batch':
+            outputs = yield [Node(name=n) for n in ['cached', 'new', 'new']]
+            result = ''.join(output.load() for output in outputs)
+        elif self.name in ('mutual', 'peer'):
+            yield Dynamic(name='peer' if self.name == 'mutual' else 'mutual')
+            raise AssertionError
+        elif self.name == 'cached_only':
+            target = yield Node(name='cached')
+            result = target.load()
+        elif self.name == 'loop':
+            yield self
+            raise AssertionError
+        else:
+            output = yield Node(name={'broken': 'fail', 'stalled': 'no_output', 'promote': 'low'}.get(self.name, 'shared'))
+            result = output.load()
+        self.dump(result)
+
+
+class DynamicRoot(Node):
+    def requires(self):
+        if self.name == 'promote_root':
+            return [Node(name='low'), Node(name='other'), Dynamic(name='promote')]
+        if self.name == 'broken_root':
+            return [Dynamic(name='broken'), Node(name='other')]
+        return [Dynamic(name='single'), Dynamic(name='second')]
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize(
+    ('name', 'result', 'order'),
+    [
+        ('single', 'shared', ['single', 'shared', 'single']),
+        ('cached_only', 'cached', ['cached_only']),
+        ('sequence', 'first_itemsecond_item', ['sequence', 'first_item', 'sequence', 'second_item', 'sequence']),
+        ('batch', 'cachednewnew', ['batch', 'new', 'batch']),
+    ],
+)
+def test_yield(options, name, result, order):
+    _runs.clear()
+    Node(name='cached').dump('cached')
+    assert gokart.build(Dynamic(name=name), reset_register=False, **options) == result
+    assert _runs == order
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize(
+    ('name', 'order'),
+    [
+        ('promote_root', ['promote', 'shared', 'low', 'promote', 'other', 'promote_root']),
+        ('shared_root', ['single', 'shared', 'single', 'second', 'shared_root']),
+    ],
+)
+def test_yield_shared_and_queued(options, name, order):
+    _runs.clear()
+    assert gokart.build(DynamicRoot(name=name), reset_register=False, **options) == name
+    assert _runs == order
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_yield_failure(options):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(DynamicRoot(name='broken_root'), reset_register=False, **options)
+    assert error.value.status == luigi.LuigiStatusCode.FAILED
+    assert _runs == ['broken', 'fail', 'other']
+
+
+@pytest.mark.parametrize('name', ['loop', 'mutual', 'stalled'])
+def test_invalid_yield_stops(name):
+    _runs.clear()
+    with pytest.raises(ValueError, match='cycle|progress'):
+        gokart.build(Dynamic(name=name), scheduler='incremental', reset_register=False)
+    assert _runs.count(name) <= 2

@@ -71,8 +71,8 @@ from gokart.conflict_prevention_lock.run_lock import RunLock, RunLockHeartbeat, 
 from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
+from gokart.incremental_scheduler import IncrementalScheduler
 from gokart.parameter import ExplicitBoolParameter
-from gokart.static_scheduler import StaticScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +230,6 @@ class TaskProcess(_ForkProcess):
         check_complete_on_run: bool = False,
         task_completion_cache: dict[str, Any] | None = None,
         task_completion_check_at_run: bool = True,
-        allow_dynamic: bool = True,
     ) -> None:
         super().__init__()
         self.task = task
@@ -244,7 +243,6 @@ class TaskProcess(_ForkProcess):
         self.check_complete_on_run = check_complete_on_run
         self.task_completion_cache = task_completion_cache
         self.task_completion_check_at_run = task_completion_check_at_run
-        self.allow_dynamic = allow_dynamic
 
         # completeness check using the cache
         self.check_complete: Callable[[Task], bool] = functools.partial(cast(Any, luigi.worker).check_complete_cached, completion_cache=task_completion_cache)
@@ -264,9 +262,6 @@ class TaskProcess(_ForkProcess):
 
         if not isinstance(task_gen, collections.abc.Generator):
             return None
-
-        if not self.allow_dynamic:
-            raise ValueError('The static scheduler does not support dynamic dependencies')
 
         next_send = None
         while True:
@@ -577,7 +572,7 @@ class Worker:
         if scheduler is None:
             scheduler = Scheduler()
 
-        if isinstance(scheduler, StaticScheduler):
+        if isinstance(scheduler, IncrementalScheduler):
             scheduler.bind_worker()
         self.worker_processes = int(worker_processes)
         self._worker_info = self._generate_worker_info()
@@ -734,11 +729,10 @@ class Worker:
         if not isinstance(task, Task):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise luigi.worker.TaskException(f'Can not schedule non-task {task}')
 
-        if isinstance(self._scheduler, StaticScheduler):
-            if inspect.isgeneratorfunction(inspect.unwrap(task.run)):
-                raise ValueError('The static scheduler does not support dynamic dependencies')
-            if task.batchable or task.accepts_messages or (task.worker_timeout if task.worker_timeout is not None else self._config.timeout):
-                raise ValueError('The static scheduler does not support batching, messages or worker timeouts')
+        if isinstance(self._scheduler, IncrementalScheduler) and (
+            task.batchable or task.accepts_messages or (task.worker_timeout if task.worker_timeout is not None else self._config.timeout)
+        ):
+            raise ValueError('The incremental scheduler does not support batching, messages or worker timeouts')
 
         if not task.initialized():
             # we can't get the repr of it since it's not initialized...
@@ -840,7 +834,7 @@ class Worker:
 
         Returns True if task and its dependencies were successfully scheduled or completed before.
         """
-        if isinstance(self._scheduler, StaticScheduler) and (
+        if isinstance(self._scheduler, IncrementalScheduler) and (
             self.worker_processes != 1
             or self._assistant
             or multiprocess
@@ -848,7 +842,9 @@ class Worker:
             or self._config.keep_alive
             or self._config.retry_external_tasks
         ):
-            raise ValueError('The static scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
+            raise ValueError('The incremental scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
+        if isinstance(self._scheduler, IncrementalScheduler) and task.task_id in self._scheduled_tasks:
+            return True
         if self._first_task is None and hasattr(task, 'task_id'):
             self._first_task = task.task_id
         self.add_succeeded = True
@@ -869,6 +865,8 @@ class Worker:
                 task_id, is_complete = queue.get()
                 queue_size -= 1
                 for next in self._add(seen[task_id], is_complete):
+                    if isinstance(self._scheduler, IncrementalScheduler) and next.task_id in self._scheduled_tasks:
+                        continue
                     if next.task_id not in seen:
                         self._validate_task(next)
                         seen[next.task_id] = next
@@ -958,6 +956,8 @@ class Worker:
         for dependency_id in self._output_release_tracker.finish(finished_task_id):
             # WHY: if a released task is required again (e.g. yielded by a run() the generator check missed), a cached "complete"
             # would let the yielding task load the removed output and fail instead of re-running the released task.
+            if isinstance(self._scheduler, IncrementalScheduler):
+                self._scheduled_tasks.pop(dependency_id, None)
             if self._task_completion_cache is not None:
                 self._task_completion_cache.pop(dependency_id, None)
 
@@ -1300,7 +1300,6 @@ class Worker:
             check_complete_on_run=self._config.check_complete_on_run,
             task_completion_cache=self._task_completion_cache,
             task_completion_check_at_run=self._config.task_completion_check_at_run,
-            allow_dynamic=not isinstance(self._scheduler, StaticScheduler),
         )
 
     def _purge_children(self) -> None:
@@ -1389,7 +1388,7 @@ class Worker:
                 self._release_in_memory_outputs(task_id)
 
             # re-add task to reschedule missing dependencies
-            if missing and not isinstance(self._scheduler, StaticScheduler):
+            if missing and not isinstance(self._scheduler, IncrementalScheduler):
                 reschedule = True
 
                 # keep out of infinite loops by not rescheduling too many times
