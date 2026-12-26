@@ -6,6 +6,7 @@ from typing import Any
 import luigi
 
 import gokart
+from gokart.tree.task_info import make_task_info_as_tree_str
 from gokart.tree.task_info_formatter import RequiredTask, _make_requires_info, make_task_info_tree
 
 
@@ -46,6 +47,7 @@ class TestMakeRequiresInfo(unittest.TestCase):
             _make_requires_info(requires=requires)
 
 
+_detail_calls: Counter[str] = Counter()
 _complete_calls: Counter[str] = Counter()
 
 
@@ -64,6 +66,18 @@ class _CountingTask(gokart.TaskOnKart[str]):
         _complete_calls[self.name] += 1
         return super().complete()
 
+    def get_info(self, only_significant: bool = False):
+        _detail_calls['params'] += 1
+        return super().get_info(only_significant)
+
+    def get_processing_time(self):
+        _detail_calls['time'] += 1
+        return super().get_processing_time()
+
+    def get_task_log(self):
+        _detail_calls['log'] += 1
+        return super().get_task_log()
+
     def run(self):
         self.dump(self.name)
 
@@ -80,6 +94,17 @@ class TestMakeTaskInfoTree(unittest.TestCase):
 
     def _diamond_root(self) -> _CountingTask:
         return _CountingTask(name='A', dependencies=_DIAMOND['A'], workspace_directory=self._tmp.name)
+
+    def test_tree_only_reads_details_when_requested(self):
+        root = self._diamond_root()
+        _detail_calls.clear()
+        make_task_info_as_tree_str(root, abbr=False)
+        self.assertEqual(_detail_calls, {})
+        self.assertEqual(_complete_calls, {'A': 1, 'B': 1, 'C': 1, 'D': 1})
+
+        tree = make_task_info_as_tree_str(root, details=True)
+        self.assertEqual(_detail_calls, {'params': 4, 'time': 4, 'log': 4})
+        self.assertEqual(tree.count('time=unknown, task_log={}'), 4)
 
     def test_complete_is_called_once_per_task_in_diamond_dependency(self):
         make_task_info_tree(self._diamond_root())
