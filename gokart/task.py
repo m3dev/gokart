@@ -18,7 +18,7 @@ from typing import Any, Generic, Self, TypeVar, cast, overload
 import luigi
 from luigi.parameter import ParameterVisibility
 
-from gokart import parameter
+import gokart.parameter as gokart_parameter
 from gokart._gcs import needs_task_state_labels
 from gokart._pandas import is_pandas_data_frame
 from gokart.conflict_prevention_lock.lock_config import (
@@ -102,7 +102,7 @@ _PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float,
 _NON_PARAMETER_TYPES = _PLAIN_TYPES.union(map(id, map(type, vars(object).values())), {id(type(cast(object, vars(luigi.Task).get('_abc_impl'))))})
 _STANDARD_PARAMETERS = tuple(
     cast(type[luigi.Parameter[Any]], cls)
-    for module in (luigi.parameter, parameter)
+    for module in (luigi.parameter, gokart_parameter)
     for cls in vars(module).values()
     if isinstance(cls, type)
     and cls.__module__ == module.__name__
