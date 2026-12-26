@@ -5,6 +5,35 @@ import pytest
 
 import gokart
 from gokart.target import TargetOnKart
+from gokart.workspace_management import _get_all_output_file_paths
+
+
+class _PathTask(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    children: tuple['_PathTask', ...] = ()
+    output_calls = 0
+    requires_calls = 0
+
+    def requires(self):
+        self.requires_calls += 1
+        return self.children
+
+    def output(self) -> TargetOnKart:
+        self.output_calls += 1
+        return self.make_target('output.pkl', use_unique_id=False)
+
+
+def test_collects_paths_once_per_instance() -> None:
+    root, left, right, shared = tasks = [_PathTask(workspace_directory=name) for name in ('root', 'left', 'right', 'shared')]
+    root.children = (left, right)
+    left.children = right.children = (shared,)
+    assert left is not right and left.task_id == right.task_id
+
+    paths = _get_all_output_file_paths(root)
+
+    assert set(paths) == {os.path.join(task.workspace_directory, 'output.pkl') for task in tasks}
+    for task in tasks:
+        assert task.output_calls == task.requires_calls == 1
 
 
 class _UpstreamTask(gokart.TaskOnKart[str]):

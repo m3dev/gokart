@@ -62,6 +62,37 @@ The result of this script will look like this
 The results are obtained as a pipeline by linking A and B.
 
 
+Saving multiple outputs
+-----------------------
+When ``output()`` returns a flat dictionary of named targets, pass all values to ``dump()`` at once.
+Use a ``TypedDict`` to check the keys and value types statically.
+
+.. code:: python
+
+    from typing import TypedDict
+
+    import gokart
+
+
+    class Outputs(TypedDict):
+        count: int
+        name: str
+
+
+    class Summary(gokart.TaskOnKart[Outputs]):
+        def output(self):
+            return {'count': self.make_target('count.pkl'), 'name': self.make_target('name.pkl')}
+
+        def run(self):
+            self.dump({'count': 2, 'name': 'sample'})
+
+
+Missing or extra keys raise ``ValueError`` before any writes. Each output must be a ``TargetOnKart`` under a string key.
+All values pass the configured DataFrame checks before writing starts. Writes proceed in output order.
+If a write fails, earlier writes remain.
+To write one entry, use ``self.dump(2, target='count')``. A single target stores a dictionary as one value.
+
+
 TaskOnKart.make_target
 ----------------------
 The :func:`~gokart.task.TaskOnKart.make_target` method is used to make an instance of ``Luigi.Target``.
