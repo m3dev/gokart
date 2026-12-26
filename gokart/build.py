@@ -11,12 +11,14 @@ from typing import Any, Literal, Protocol, Self, TypeVar, cast, overload
 
 import luigi
 import luigi.execution_summary
-from luigi import LuigiStatusCode, rpc, scheduler, task_register
+from luigi import LuigiStatusCode, rpc, task_register
+from luigi import scheduler as luigi_scheduler
 from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
 from gokart.in_memory.repository import in_memory_scope
 from gokart.pandas_type_config import PandasTypeConfig
+from gokart.scheduler.incremental import IncrementalScheduler
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
@@ -78,16 +80,25 @@ class WorkerProtocol(Protocol):
 
 
 class WorkerSchedulerFactory:
-    def __init__(self, on_child_process_failure: Callable[[Task, BaseException], None] | None = None) -> None:
+    def __init__(
+        self, on_child_process_failure: Callable[[Task, BaseException], None] | None = None, *, scheduler: Literal['luigi', 'incremental'] = 'luigi'
+    ) -> None:
+        if scheduler not in ('luigi', 'incremental'):
+            raise ValueError(f'Unknown scheduler: {scheduler}')
+        self._incremental = scheduler == 'incremental'
         self._on_child_process_failure = on_child_process_failure
 
-    def create_local_scheduler(self) -> scheduler.Scheduler:
-        return scheduler.Scheduler(prune_on_get_work=True, record_task_history=False)
+    def create_local_scheduler(self) -> luigi_scheduler.Scheduler:
+        if self._incremental:
+            return IncrementalScheduler()
+        return luigi_scheduler.Scheduler(prune_on_get_work=True, record_task_history=False)
 
     def create_remote_scheduler(self, url: str) -> rpc.RemoteScheduler:
+        if self._incremental:
+            raise ValueError('The incremental scheduler is local only')
         return rpc.RemoteScheduler(url)
 
-    def create_worker(self, scheduler: scheduler.Scheduler, worker_processes: int, assistant: bool = False) -> WorkerProtocol:
+    def create_worker(self, scheduler: luigi_scheduler.Scheduler, worker_processes: int, assistant: bool = False) -> WorkerProtocol:
         return Worker(scheduler=scheduler, worker_processes=worker_processes, assistant=assistant, on_child_process_failure=self._on_child_process_failure)
 
 
@@ -163,6 +174,8 @@ def build(
     reset_register: bool = True,
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
+    *,
+    scheduler: Literal['luigi', 'incremental'] = 'luigi',
     **env_params: Any,
 ) -> T: ...
 
@@ -174,6 +187,8 @@ def build(
     reset_register: bool = True,
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
+    *,
+    scheduler: Literal['luigi', 'incremental'] = 'luigi',
     **env_params: Any,
 ) -> None: ...
 
@@ -184,11 +199,20 @@ def build(
     reset_register: bool = True,
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
+    *,
+    scheduler: Literal['luigi', 'incremental'] = 'luigi',
     **env_params: Any,
 ) -> T | None:
     """
     Run gokart task for local interpreter.
     Sharing the most of its parameters with luigi.build (see https://luigi.readthedocs.io/en/stable/api/luigi.html?highlight=build#luigi.build)
+
+    Use ``gokart.build(task, scheduler="incremental")`` for static or yielded dependencies with one local worker.
+    Use ``reset_register=False`` to keep yielded task classes registered for Luigi's task loader.
+    Tasks restart after incomplete yields. Repeating the same incomplete dependencies at the same yield
+    more than ``max_reschedules`` extra times fails the yielding task. Cycles raise ValueError.
+    Unlike Luigi, a task with missing dependencies at run time fails without rescheduling.
+    Parallel scheduling, batching, resources, retries, scheduler messages and worker timeouts are unsupported.
     """
     if reset_register:
         _reset_register()
@@ -218,7 +242,7 @@ def build(
         try:
             result = cast(Any, luigi).build(
                 [task],
-                worker_scheduler_factory=WorkerSchedulerFactory(on_child_process_failure=when_child_process_failure),
+                worker_scheduler_factory=WorkerSchedulerFactory(on_child_process_failure=when_child_process_failure, scheduler=scheduler),
                 local_scheduler=True,
                 detailed_summary=True,
                 log_level=logging.getLevelName(log_level),
