@@ -255,6 +255,9 @@ def test_invalid_yield_stops(name):
 
 
 class Refreshable(Node):
+    def requires(self):
+        return Node(name='refresh_input')
+
     def complete(self):
         return 'refresh' not in _runs or super().complete()
 
@@ -304,3 +307,46 @@ def test_shared_chain_registration_scales_linearly():
         return calls
 
     assert count_hashes(256) < 3 * count_hashes(128)
+
+
+class LateInput(luigi.ExternalTask):
+    def complete(self):
+        return 'publish' in _runs
+
+
+class Consumer(Node):
+    def requires(self):
+        return LateInput()
+
+
+class Publisher(Node):
+    def run(self):
+        _runs.append('publish')
+        yield [LateInput(), Node(name='new')]
+        self.dump('published')
+
+
+class ExternalRoot(Node):
+    def requires(self):
+        return [Consumer(name='consumer'), Publisher(name='publisher')]
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_yield_rechecks_external_input(options):
+    _runs.clear()
+    assert gokart.build(ExternalRoot(name='external_root'), reset_register=False, **options) == 'external_root'
+    assert _runs.count('consumer') == 1
+
+
+def test_stale_ready_parent_waits_for_reopened_dependency():
+    from gokart.incremental_scheduler import IncrementalScheduler
+
+    scheduler = IncrementalScheduler()
+    scheduler.add_task(worker='worker', task_id='child', status='DONE', runnable=False)
+    scheduler.add_task(worker='worker', task_id='parent', deps=['child'], priority=10)
+    scheduler.add_task(worker='worker', task_id='child', deps=['leaf'])
+    scheduler.add_task(worker='worker', task_id='leaf')
+    for expected in ['leaf', 'child', 'parent']:
+        assert scheduler.get_work(worker='worker')['task_id'] == expected
+        scheduler.add_task(worker='worker', task_id=expected, status='DONE', runnable=None)
+    assert scheduler.get_work(worker='worker')['task_id'] is None

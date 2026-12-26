@@ -829,7 +829,12 @@ class Worker:
         cast(Any, notifications).send_error_email(subject, error_message)
 
     def _already_scheduled(self, task: Task) -> bool:
-        return isinstance(self._scheduler, IncrementalScheduler) and task.task_id in self._scheduled_tasks and not self._scheduler.is_done(task.task_id)
+        return (
+            isinstance(self._scheduler, IncrementalScheduler)
+            and task.task_id in self._scheduled_tasks
+            and not _is_external(task)
+            and not self._scheduler.is_done(task.task_id)
+        )
 
     def add(self, task: Task, multiprocess: bool = False, processes: int = 0) -> bool:
         """

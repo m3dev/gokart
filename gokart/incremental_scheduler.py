@@ -13,7 +13,7 @@ class IncrementalScheduler(Scheduler):
     def __init__(self) -> None:
         cast(Any, super()).__init__(record_task_history=False, stable_done_cooldown_secs=0)
         self._ready: list[tuple[float, float, str]] = []
-        self._pending: set[str] = set()
+        self._remaining: dict[str, int] = {}
         self._dependents: dict[str, set[str]] = defaultdict(set)
         self._changed: set[str] = set()
         self._worker_bound = False
@@ -25,7 +25,7 @@ class IncrementalScheduler(Scheduler):
         self._worker_bound = True
 
     def _enqueue(self, task: Any) -> None:
-        if task.id in self._pending and not task.deps:
+        if self._remaining.get(task.id) == 0:
             heapq.heappush(self._ready, (-task.priority, task.time, task.id))
 
     def _update_priority(self, task: Any, prio: float, worker: str) -> None:
@@ -60,22 +60,25 @@ class IncrementalScheduler(Scheduler):
         policy = kwargs.get('retry_policy_dict')
         if policy and any(value is not None for value in policy.values()):
             raise ValueError('The incremental scheduler does not support task retry policies')
-        cast(Any, super()).add_task(*args, **kwargs)
         state = cast(Any, self)._state
-        task = state.get_task(kwargs['task_id'])
-        if task.status == DONE:
-            self._yielded.pop(task.id, None)
-            for parent_id in self._dependents.pop(task.id, ()):
-                parent = state.get_task(parent_id)
-                parent.deps.remove(task.id)
-                self._enqueue(parent)
+        task_id = kwargs['task_id']
+        existing = state.get_task(task_id)
+        was_done = existing is not None and existing.status == DONE
+        cast(Any, super()).add_task(*args, **kwargs)
+        task = state.get_task(task_id)
+        done = task.status == DONE
+        if was_done != done:
+            for parent_id in self._dependents.get(task_id, ()):
+                self._remaining[parent_id] += -1 if done else 1
+                self._enqueue(state.get_task(parent_id))
+        if done:
+            self._yielded.pop(task_id, None)
         elif task.status == PENDING and kwargs['worker'] in task.workers:
-            self._pending.add(task.id)
-            task.deps = {dep for dep in task.deps if state.get_task(dep).status != DONE}
+            self._remaining[task_id] = sum(not self.is_done(dep) for dep in task.deps)
             if task.deps:
-                self._changed.add(task.id)
+                self._changed.add(task_id)
                 for dep in task.deps:
-                    self._dependents[dep].add(task.id)
+                    self._dependents[dep].add(task_id)
             if new_deps := kwargs.get('new_deps'):
                 previous = self._yielded[task.id]
                 if previous.issuperset(new_deps):
@@ -92,15 +95,18 @@ class IncrementalScheduler(Scheduler):
         while self._ready:
             priority, _, task_id = heapq.heappop(self._ready)
             task = cast(Any, self)._state.get_task(task_id)
-            if task_id in self._pending and -priority == task.priority:
-                self._pending.remove(task_id)
+            if self._remaining.get(task_id) == 0 and -priority == task.priority:
+                del self._remaining[task_id]
+                for dep in task.deps:
+                    self._dependents[dep].remove(task_id)
+                task.deps.clear()
                 chosen = task_id
                 self.add_task(task_id=chosen, status=RUNNING, worker=worker, runnable=False)
                 break
         return {
             'task_id': chosen,
             'running_tasks': [],
-            'n_pending_tasks': len(self._pending),
-            'n_unique_pending': len(self._pending),
-            'n_pending_last_scheduled': len(self._pending),
+            'n_pending_tasks': len(self._remaining),
+            'n_unique_pending': len(self._remaining),
+            'n_pending_last_scheduled': len(self._remaining),
         }
