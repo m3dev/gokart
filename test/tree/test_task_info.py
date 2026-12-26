@@ -50,6 +50,20 @@ class _DoubleLoadSubTask(gokart.TaskOnKart[str]):
         self.dump(f'task uid = {self.make_unique_id()}')
 
 
+def test_simple_tree_abbreviates_shared_task() -> None:
+    leaf = _SubTask(param=2)
+    shared = _Task(param=1, sub=leaf)
+    root = _DoubleLoadSubTask(sub1=shared, sub2=shared)
+
+    assert gokart.make_task_info_as_tree_str(root) == (
+        f'\n└─-(PENDING) _DoubleLoadSubTask[{root.make_unique_id()}]'
+        f'\n   |--(PENDING) _Task[{shared.make_unique_id()}]'
+        f'\n   |  └─-(PENDING) _SubTask[{leaf.make_unique_id()}]'
+        f'\n   └─-(PENDING) _Task[{shared.make_unique_id()}]'
+        '\n      └─- ...'
+    )
+
+
 class TestInfo(unittest.TestCase):
     def setUp(self) -> None:
         MockFileSystem().clear()
