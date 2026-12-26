@@ -14,6 +14,7 @@ logger = getLogger(__name__)
 
 def _get_all_output_file_paths(task: TaskOnKart[Any]) -> list[str]:
     output_paths: list[str] = []
+    # WHY: Distinct instances can share a task_id. Keeping them alive prevents Python from reusing their id() values.
     seen: dict[int, TaskOnKart[Any]] = {}
     pending = [task]
     while pending:
