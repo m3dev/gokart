@@ -12,6 +12,8 @@ from typing import Any, cast
 from luigi.scheduler import Scheduler
 from luigi.task_status import DONE, PENDING, RUNNING
 
+from gokart.scheduler.protocol import WorkReply
+
 
 class IncrementalScheduler(Scheduler):
     def __init__(self) -> None:
@@ -91,7 +93,7 @@ class IncrementalScheduler(Scheduler):
 
     def get_work(
         self, host: str | None = None, assistant: bool = False, current_tasks: list[str] | None = None, worker: str | None = None, **kwargs: Any
-    ) -> dict[str, Any]:
+    ) -> WorkReply:
         if self._changed:
             self._check_cycles()
         chosen = None
