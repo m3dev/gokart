@@ -1,3 +1,4 @@
+import cProfile
 import hashlib
 from typing import Any, cast
 
@@ -17,7 +18,9 @@ def test_repeated_calls_reuse_candidate_names():
     CandidateTask.get_params()
 
     before = _parameter_candidates.cache_info()
-    CandidateTask.get_params()
+    profile = cProfile.Profile()
+    profile.runcall(CandidateTask.get_params)
+    assert all(entry.code is not luigi.Task.get_params.__func__.__code__ for entry in profile.getstats())
     after = _parameter_candidates.cache_info()
     assert after.misses == before.misses
     assert after.hits > before.hits
@@ -98,3 +101,27 @@ def test_custom_params_visibility_and_ids():
     assert task.to_str_params(only_significant=True) == {'public': '1', 'hidden': '2'}
     assert task.task_id == task_id_str(CustomParamsTask.get_task_family(), {'public': '1'})
     assert task.make_unique_id() == hashlib.md5(b"[{'public': '1', 'hidden': '2'}, 'CustomParamsTask']").hexdigest()
+
+
+def test_cooperative_get_params():
+    class OtherTask(luigi.Task):
+        @classmethod
+        def get_params(cls):
+            return [(name, param) for name, param in super().get_params() if name != 'excluded']
+
+    class CombinedTask(TaskOnKart[int], OtherTask):  # pyright: ignore[reportIncompatibleMethodOverride]
+        excluded = luigi.IntParameter()
+
+    assert 'excluded' not in dict(CombinedTask.get_params())
+
+
+def test_descriptor_can_replace_a_later_attribute():
+    class Replace:
+        def __get__(self, instance, owner):
+            owner.later = luigi.IntParameter()
+
+    class ReplacingTask(TaskOnKart[int]):
+        earlier = Replace()
+        later = None
+
+    assert 'later' in dict(ReplacingTask.get_params())
