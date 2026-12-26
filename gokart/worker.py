@@ -54,7 +54,7 @@ import traceback
 from collections.abc import Callable, Generator
 from multiprocessing.reduction import ForkingPickler
 from types import TracebackType
-from typing import Any, ClassVar, Literal, NamedTuple, Self, TypeVar, cast
+from typing import Any, ClassVar, Literal, NamedTuple, Self, TypeVar, Unpack, cast
 
 import luigi
 import luigi.worker
@@ -73,6 +73,7 @@ from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetE
 from gokart.in_memory.target import InMemoryTarget
 from gokart.parameter import ExplicitBoolParameter
 from gokart.scheduler.incremental import IncrementalScheduler
+from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
 
 logger = logging.getLogger(__name__)
 
@@ -190,13 +191,17 @@ def _is_external(task: Task) -> bool:
     return task.run is None or task.run == NotImplemented
 
 
-def _get_retry_policy_dict(task: Task) -> dict[str, Any]:
+def _task_params(task: Task) -> dict[str, str]:
+    return task.to_str_params()  # pyright: ignore[reportUnknownVariableType]
+
+
+def _get_retry_policy_dict(task: Task) -> dict[str, int | None]:
     return RetryPolicy(task.retry_count, task.disable_hard_timeout, task.disable_window)._asdict()
 
 
 class GetWorkResponse(NamedTuple):
     task_id: str | None
-    running_tasks: Any
+    running_tasks: list[RunningTask] | Literal[0]
     n_pending_tasks: int
     n_unique_pending: int
     n_pending_last_scheduled: int
@@ -562,7 +567,7 @@ class Worker:
 
     def __init__(
         self,
-        scheduler: Scheduler | None = None,
+        scheduler: SchedulerProtocol | Scheduler | None = None,
         worker_id: str | None = None,
         worker_processes: int = 1,
         assistant: bool = False,
@@ -594,8 +599,7 @@ class Worker:
             raise ValueError(f'[gokart_worker] wait_jitter must be equal or greater than zero, but {self._config.wait_jitter} is set')
 
         self._id = worker_id
-        # luigi's Scheduler methods are untyped, so keep the attribute as Any
-        self._scheduler: Any = scheduler
+        self._scheduler: SchedulerProtocol | LuigiScheduler = scheduler
         self._assistant = assistant
         self._on_child_process_failure = on_child_process_failure
         self._stop_requesting_work = False
@@ -645,14 +649,13 @@ class Worker:
         self._add_task_history: list[Any] = []
         self._get_work_response_history: list[Any] = []
 
-    def _add_task(self, *args: Any, **kwargs: Any):
+    def _add_task(self, *, runnable: bool | None, **kwargs: Unpack[TaskUpdate]) -> None:
         """
         Call ``self._scheduler.add_task``, but store the values too so we can
         implement :py:func:`luigi.execution_summary.summary`.
         """
         task_id = kwargs['task_id']
         status = kwargs['status']
-        runnable = kwargs['runnable']
         task = self._scheduled_tasks.get(task_id)
         if task:
             self._add_task_history.append((task, status, runnable))
@@ -665,7 +668,11 @@ class Worker:
         if task and kwargs.get('params'):
             kwargs['param_visibilities'] = task._get_param_visibilities()  # pyright: ignore[reportPrivateUsage]
 
-        self._scheduler.add_task(*args, **kwargs)
+        self._scheduler.add_task(
+            # Luigi infers bool from runnable=True but accepts None for status updates.
+            runnable=runnable,  # pyright: ignore[reportArgumentType]
+            **kwargs,
+        )
 
         logger.info('Informed scheduler that task   %s   has status   %s', task_id, status)
 
@@ -756,15 +763,15 @@ class Worker:
     def _log_unexpected_error(self, task: Task) -> None:
         logger.exception('Luigi unexpected framework error while scheduling %s', task)  # needs to be called from within except clause
 
-    def _announce_scheduling_failure(self, task: Task, expl: Any) -> None:
+    def _announce_scheduling_failure(self, task: Task, expl: str) -> None:
         try:
             self._scheduler.announce_scheduling_failure(
                 worker=self._id,
                 task_name=str(task),
                 family=task.task_family,
-                params=task.to_str_params(only_significant=True),
+                params=task.to_str_params(only_significant=True),  # pyright: ignore[reportUnknownArgumentType]
                 expl=expl,
-                owners=task._owner_list(),  # pyright: ignore[reportPrivateUsage]
+                owners=task._owner_list(),  # pyright: ignore[reportPrivateUsage, reportUnknownArgumentType]
             )
         except Exception:
             formatted_traceback = traceback.format_exc()
@@ -1041,14 +1048,15 @@ class Worker:
             if task.disabled:
                 status = DISABLED
 
-            if deps:
+            if deps is not None:
                 for d in deps:
                     self._validate_dependency(d)
                     _trigger_event(task, Event.DEPENDENCY_DISCOVERED, task, d)
                     yield d  # return additional tasks to add
 
                 deps = [d.task_id for d in deps]
-                self._output_release_tracker.add_dependencies(task.task_id, deps)
+                if deps:
+                    self._output_release_tracker.add_dependencies(task.task_id, deps)
 
         self._scheduled_tasks[task.task_id] = task
         self._add_task(
@@ -1059,7 +1067,7 @@ class Worker:
             runnable=runnable,
             priority=task.priority,
             resources=task.process_resources(),
-            params=task.to_str_params(),
+            params=_task_params(task),
             family=task.task_family,
             module=task.task_module,
             batchable=task.batchable,
@@ -1096,11 +1104,16 @@ class Worker:
             if get_work_response.n_pending_last_scheduled:
                 logger.debug('There are %i pending tasks last scheduled by this worker', get_work_response.n_pending_last_scheduled)
 
-    def _get_work_task_id(self, get_work_response: dict[str, Any]) -> str | None:
-        if get_work_response.get('task_id') is not None:
-            return cast(str, get_work_response['task_id'])
+    def _get_work_task_id(self, get_work_response: WorkReply) -> str | None:
+        task_id = get_work_response.get('task_id')
+        if task_id is not None:
+            return task_id
         elif 'batch_id' in get_work_response:
             try:
+                if 'task_family' not in get_work_response:
+                    raise KeyError('task_family')
+                if 'task_params' not in get_work_response:
+                    raise KeyError('task_params')
                 task = cast(
                     Task,
                     load_task(
@@ -1110,6 +1123,8 @@ class Worker:
                     ),
                 )
             except Exception as ex:
+                if 'batch_task_ids' not in get_work_response:
+                    raise KeyError('batch_task_ids') from ex
                 self._handle_task_load_error(ex, get_work_response['batch_task_ids'])
                 self.run_succeeded = False
                 return None
@@ -1119,7 +1134,7 @@ class Worker:
                 task_id=task.task_id,
                 module=get_work_response.get('task_module'),
                 family=get_work_response['task_family'],
-                params=task.to_str_params(),
+                params=_task_params(task),
                 status=RUNNING,
                 batch_id=get_work_response['batch_id'],
             )
@@ -1133,21 +1148,21 @@ class Worker:
 
         if self.worker_processes > 0:
             logger.debug('Asking scheduler for work...')
-            r = cast(
-                dict[str, Any],
-                self._scheduler.get_work(
-                    worker=self._id,
-                    host=self.host,
-                    assistant=self._assistant,
-                    current_tasks=[*self._running_tasks.keys(), *self._run_lock_waiters.keys()],
-                ),
+            work = self._scheduler.get_work(
+                worker=self._id,
+                host=self.host,
+                assistant=self._assistant,
+                current_tasks=[*self._running_tasks.keys(), *self._run_lock_waiters.keys()],
             )
+            r: PendingReply = work
         else:
             logger.debug('Checking if tasks are still pending')
-            r = cast(dict[str, Any], self._scheduler.count_pending(worker=self._id))
+            work = None
+            # Luigi returns a plain dict without a declared response type.
+            r = self._scheduler.count_pending(worker=self._id)  # pyright: ignore[reportAssignmentType]
 
         running_tasks = r['running_tasks']
-        task_id = self._get_work_task_id(r)
+        task_id = self._get_work_task_id(work) if work is not None else None
 
         self._get_work_response_history.append(
             {
@@ -1156,19 +1171,24 @@ class Worker:
             }
         )
 
-        if task_id is not None and task_id not in self._scheduled_tasks:
+        if work is not None and task_id is not None and task_id not in self._scheduled_tasks:
             logger.info('Did not schedule %s, will load it dynamically', task_id)
 
             try:
                 # TODO: we should obtain the module name from the server!
-                self._scheduled_tasks[task_id] = load_task(module=r.get('task_module'), task_name=r['task_family'], params_str=r['task_params'])
+                # Narrow the NotRequired keys for Pyright while preserving KeyError for incomplete replies.
+                if 'task_family' not in work:
+                    raise KeyError('task_family')
+                if 'task_params' not in work:
+                    raise KeyError('task_params')
+                self._scheduled_tasks[task_id] = load_task(module=work.get('task_module'), task_name=work['task_family'], params_str=work['task_params'])
             except TaskClassException as ex:
                 self._handle_task_load_error(ex, [task_id])
                 task_id = None
                 self.run_succeeded = False
 
-        if task_id is not None and 'batch_task_ids' in r:
-            batch_tasks = filter(None, [self._scheduled_tasks.get(batch_id) for batch_id in r['batch_task_ids']])
+        if work is not None and task_id is not None and 'batch_task_ids' in work:
+            batch_tasks = filter(None, [self._scheduled_tasks.get(batch_id) for batch_id in work['batch_task_ids']])
             self._batch_running_tasks[task_id] = batch_tasks
 
         return GetWorkResponse(
@@ -1225,7 +1245,7 @@ class Worker:
             expl=json.dumps(expl),
             resources=task.process_resources(),
             runnable=None,
-            params=task.to_str_params(),
+            params=_task_params(task),
             family=task.task_family,
             module=task.task_module,
             new_deps=[],
@@ -1394,7 +1414,7 @@ class Worker:
                 expl=json.dumps(expl),
                 resources=task.process_resources(),
                 runnable=None,
-                params=task.to_str_params(),
+                params=_task_params(task),
                 family=task.task_family,
                 module=task.task_module,
                 new_deps=new_deps,
@@ -1528,10 +1548,9 @@ class Worker:
 
         return self.run_succeeded
 
-    def _handle_rpc_message(self, message: dict[str, Any]) -> None:
+    def _handle_rpc_message(self, message: RpcMessage) -> None:
         logger.info(f'Worker {self._id} got message {message}')
 
-        # the message is a dict {'name': <function_name>, 'kwargs': <function_kwargs>}
         name = message['name']
         kwargs = message['kwargs']
 
