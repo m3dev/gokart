@@ -916,10 +916,6 @@ def test_empty_dump_error_is_a_value_error_rather_than_an_assertion_error():
     assert not issubclass(EmptyDumpError, AssertionError)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class _LoadSource(gokart.TaskOnKart[int]):
     task_namespace = __name__
     value: luigi.IntParameter = luigi.IntParameter()
@@ -935,21 +931,33 @@ class _LoadReader(gokart.TaskOnKart[Any]):
         return {'sources': self.sources}
 
 
-@pytest.mark.parametrize('api', ['load', 'load_generator'])
-def test_load_task_list_checks_dependencies_once_per_call(api: str):
-    first, second = _LoadSource(value=1), _LoadSource(value=2)
-    first.dump(1)
-    second.dump(2)
-    reader = _LoadReader()
-    reader.sources = (first, second)
-    load = getattr(reader, api)
+class LoadTaskListTest(unittest.TestCase):
+    def test_load_checks_dependencies_once_per_call(self):
+        self._check_dependencies('load')
 
-    assert list(load([])) == []
-    assert reader.requires_calls == 0
-    assert list(load([second, first, second])) == [2, 1, 2]
-    assert reader.requires_calls == 1
+    def test_load_generator_checks_dependencies_once_per_call(self):
+        self._check_dependencies('load_generator')
 
-    reader.sources = (first,)
-    with pytest.raises(ValueError, match='should be in requires method'):
-        load([first, second])
-    assert reader.requires_calls == 2
+    def _check_dependencies(self, api: str):
+        with tempfile.TemporaryDirectory() as workspace:
+            first = _LoadSource(value=1, workspace_directory=workspace)
+            second = _LoadSource(value=2, workspace_directory=workspace)
+            first.dump(1)
+            second.dump(2)
+            reader = _LoadReader(workspace_directory=workspace)
+            reader.sources = (first, second)
+            load = getattr(reader, api)
+
+            self.assertEqual(list(load([])), [])
+            self.assertEqual(reader.requires_calls, 0)
+            self.assertEqual(list(load([second, first, second])), [2, 1, 2])
+            self.assertEqual(reader.requires_calls, 1)
+
+            reader.sources = (first,)
+            with self.assertRaisesRegex(ValueError, 'should be in requires method'):
+                load([first, second])
+            self.assertEqual(reader.requires_calls, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()
