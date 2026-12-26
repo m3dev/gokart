@@ -98,7 +98,7 @@ def _event_handler(event: str) -> Callable[[_F], _F]:
 
 
 # Cache type identities only: user-defined metaclasses can be unhashable or compare equal.
-_PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, set, frozenset, type(None))))
+_PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float, bool, tuple, list, dict, set, frozenset, type, type(None))))
 _NON_PARAMETER_TYPES = _PLAIN_TYPES.union(map(id, map(type, vars(object).values())), {id(type(cast(object, vars(luigi.Task).get('_abc_impl'))))})
 _STANDARD_PARAMETERS = tuple(
     cast(type[luigi.Parameter[Any]], cls)

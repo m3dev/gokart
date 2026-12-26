@@ -1,6 +1,6 @@
 import cProfile
 import hashlib
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import luigi
 from luigi.parameter import ParameterVisibility
@@ -14,6 +14,10 @@ from gokart.task import _parameter_candidates
 
 def test_repeated_calls_reuse_candidate_names():
     class CandidateTask(TaskOnKart[int]):
+        class Schema:
+            pass
+
+        columns: ClassVar[list[str]] = ['a', 'b']
         number = luigi.IntParameter()
         date = luigi.DateParameter()
         option = luigi.OptionalIntParameter()
@@ -25,11 +29,37 @@ def test_repeated_calls_reuse_candidate_names():
 
     before = _parameter_candidates.cache_info()
     profile = cProfile.Profile()
-    profile.runcall(CandidateTask.get_params)
+    params = profile.runcall(CandidateTask.get_params)
+    assert params == luigi.Task.get_params.__func__(CandidateTask)
     assert all(entry.code is not luigi.Task.get_params.__func__.__code__ for entry in profile.getstats())
     after = _parameter_candidates.cache_info()
     assert after.misses == before.misses
     assert after.hits > before.hits
+
+
+def test_custom_list_and_metaclass_descriptors_use_luigi():
+    parameter = luigi.IntParameter()
+
+    class Columns(list[str]):
+        def __get__(self, instance, owner):
+            return parameter
+
+    class Meta(type):
+        def __get__(cls, instance, owner):
+            return parameter
+
+    class Schema(metaclass=Meta):
+        pass
+
+    class AttributeTask(TaskOnKart[int]):
+        attribute: object = None
+
+    for value in (Columns(), Schema):
+        AttributeTask.attribute = value
+        profile = cProfile.Profile()
+        params = profile.runcall(AttributeTask.get_params)
+        assert any(entry.code is luigi.Task.get_params.__func__.__code__ for entry in profile.getstats())
+        assert dict(params)['attribute'] is parameter
 
 
 def test_inherited_parameters_follow_class_changes():
