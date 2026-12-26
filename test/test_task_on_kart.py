@@ -922,12 +922,12 @@ if __name__ == '__main__':
 
 class _LoadSource(gokart.TaskOnKart[int]):
     task_namespace = __name__
-    value = luigi.IntParameter()
+    value: luigi.IntParameter = luigi.IntParameter()
 
 
 class _LoadReader(gokart.TaskOnKart[Any]):
     task_namespace = __name__
-    sources: list[_LoadSource]
+    sources: tuple[_LoadSource, ...] = ()
     requires_calls = 0
 
     def requires(self):
@@ -941,7 +941,7 @@ def test_load_task_list_checks_dependencies_once_per_call(api: str):
     first.dump(1)
     second.dump(2)
     reader = _LoadReader()
-    reader.sources = [first, second]
+    reader.sources = (first, second)
     load = getattr(reader, api)
 
     assert list(load([])) == []
@@ -949,7 +949,7 @@ def test_load_task_list_checks_dependencies_once_per_call(api: str):
     assert list(load([second, first, second])) == [2, 1, 2]
     assert reader.requires_calls == 1
 
-    reader.sources = [first]
+    reader.sources = (first,)
     with pytest.raises(ValueError, match='should be in requires method'):
         load([first, second])
     assert reader.requires_calls == 2
