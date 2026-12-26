@@ -28,6 +28,11 @@ class IncrementalScheduler(Scheduler):
         if self._remaining.get(task.id) == 0:
             heapq.heappush(self._ready, (-task.priority, task.time, task.id))
 
+    def _remove_pending(self, task: Any) -> None:
+        del self._remaining[task.id]
+        for dep in task.deps:
+            self._dependents[dep].remove(task.id)
+
     def _update_priority(self, task: Any, prio: float, worker: str) -> None:
         task.priority = max(task.priority, prio)
         stack = [task]
@@ -64,6 +69,8 @@ class IncrementalScheduler(Scheduler):
         task_id = kwargs['task_id']
         existing = state.get_task(task_id)
         was_done = existing is not None and existing.status == DONE
+        if task_id in self._remaining:
+            self._remove_pending(existing)
         cast(Any, super()).add_task(*args, **kwargs)
         task = state.get_task(task_id)
         done = task.status == DONE
@@ -96,9 +103,7 @@ class IncrementalScheduler(Scheduler):
             priority, _, task_id = heapq.heappop(self._ready)
             task = cast(Any, self)._state.get_task(task_id)
             if self._remaining.get(task_id) == 0 and -priority == task.priority:
-                del self._remaining[task_id]
-                for dep in task.deps:
-                    self._dependents[dep].remove(task_id)
+                self._remove_pending(task)
                 task.deps.clear()
                 chosen = task_id
                 self.add_task(task_id=chosen, status=RUNNING, worker=worker, runnable=False)

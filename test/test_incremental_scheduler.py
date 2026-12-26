@@ -350,3 +350,17 @@ def test_stale_ready_parent_waits_for_reopened_dependency():
         assert scheduler.get_work(worker='worker')['task_id'] == expected
         scheduler.add_task(worker='worker', task_id=expected, status='DONE', runnable=None)
     assert scheduler.get_work(worker='worker')['task_id'] is None
+
+
+def test_replaced_dependency_cannot_block_or_reopen_parent():
+    from gokart.incremental_scheduler import IncrementalScheduler
+
+    scheduler = IncrementalScheduler()
+    scheduler.add_task(worker='worker', task_id='child', status='DONE', runnable=False)
+    scheduler.add_task(worker='worker', task_id='parent', deps=['child'])
+    scheduler.add_task(worker='worker', task_id='parent', deps=[])
+    assert scheduler.get_work(worker='worker')['task_id'] == 'parent'
+    scheduler.add_task(worker='worker', task_id='parent', status='DONE', runnable=None)
+    scheduler.add_task(worker='worker', task_id='child', deps=['leaf'])
+    scheduler.add_task(worker='worker', task_id='leaf')
+    assert scheduler.get_work(worker='worker')['task_id'] == 'leaf'
