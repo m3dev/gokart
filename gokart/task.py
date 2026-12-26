@@ -96,6 +96,19 @@ def _event_handler(event: str) -> Callable[[_F], _F]:
     return collect
 
 
+# Cache type identities only: user-defined metaclasses can be unhashable or compare equal.
+_NON_PARAMETER_TYPES = frozenset(
+    map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, frozenset, type(None), types.WrapperDescriptorType, types.MethodDescriptorType))
+)
+
+
+@functools.lru_cache(maxsize=128)
+def _parameter_candidates(layout: tuple[tuple[tuple[str, ...], tuple[int, ...]], ...]) -> list[str]:
+    return sorted(
+        {name for names, kinds in layout for name, kind in zip(names, kinds, strict=True) if kind not in _NON_PARAMETER_TYPES or name == 'task_family'}
+    )
+
+
 class TaskOnKart(luigi.Task, Generic[T]):
     """
     This is a wrapper class of luigi.Task.
@@ -171,6 +184,18 @@ class TaskOnKart(luigi.Task, Generic[T]):
     @property
     def priority(self):
         return random.Random().random()  # seed is fixed, so we need to use random.Random().random() instead f random.random()
+
+    @classmethod
+    def get_params(cls) -> list[tuple[str, luigi.Parameter[Any]]]:
+        if type(cls) is not type(luigi.Task):
+            return cast(list[tuple[str, luigi.Parameter[Any]]], super().get_params())
+
+        layout = tuple((tuple(namespace), tuple(map(id, map(type, namespace.values())))) for namespace in map(vars, cls.__mro__))
+        params: list[tuple[str, luigi.Parameter[Any]]] = [
+            (name, value) for name in _parameter_candidates(layout) if isinstance(value := getattr(cls, name), luigi.Parameter)
+        ]
+        params.sort(key=lambda item: item[1]._counter)  # pyright: ignore[reportPrivateUsage]
+        return params
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._add_configuration(kwargs, 'TaskOnKart')
@@ -345,7 +370,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
             cls = self.__class__
 
         new_k = {}
-        for param_name, _ in cast(list[tuple[str, luigi.Parameter[Any]]], cls.get_params()):
+        for param_name, _ in cls.get_params():
             if param_name in kwargs:
                 new_k[param_name] = kwargs[param_name]
             elif hasattr(self, param_name) and (param_name not in _SPECIAL_PARAMS):
@@ -604,7 +629,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     def get_info(self, only_significant: bool = False) -> dict[str, str]:
         params_str: dict[str, str] = {}
-        params = cast(dict[str, Any], dict(cast(list[tuple[str, luigi.Parameter[Any]]], self.get_params())))
+        params = cast(dict[str, Any], dict(self.get_params()))
         for param_name, param_value in cast(dict[str, Any], cast(Any, self).param_kwargs).items():
             if (not only_significant) or params[param_name].significant:
                 if isinstance(params[param_name], TaskInstanceParameter):
@@ -766,7 +791,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         """
         Convert a task representation like `MyTask(param1=1.5, param2='5', data_task=DataTask(id=35tyi))`
         """
-        params = cast(list[tuple[str, luigi.Parameter[Any]]], self.get_params())
+        params = self.get_params()
         param_values = cast(list[tuple[str, Any]], cast(Any, self).get_param_values(params, [], cast(Any, self).param_kwargs))
 
         # Build up task id
