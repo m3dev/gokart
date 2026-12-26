@@ -252,3 +252,55 @@ def test_invalid_yield_stops(name):
     with pytest.raises(ValueError, match='cycle|progress'):
         gokart.build(Dynamic(name=name), scheduler='incremental', reset_register=False)
     assert _runs.count(name) <= 2
+
+
+class Refreshable(Node):
+    def complete(self):
+        return 'refresh' not in _runs or super().complete()
+
+
+class ViaChild(Node):
+    def requires(self):
+        return Refreshable(name='refreshable')
+
+
+class RefreshRoot(Node):
+    def requires(self):
+        return Refreshable(name='refreshable')
+
+    def run(self):
+        _runs.append('refresh')
+        target = yield self.requires() if self.name == 'direct' else ViaChild(name='indirect')
+        self.dump(target.load())
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize(('name', 'expected'), [('direct', 'refreshable'), ('via_child', 'indirect')])
+def test_recheck_completed_dependency(luigi_config, options, name, expected):
+    luigi_config.set('scheduler', 'stable_done_cooldown_secs', '0')
+    _runs.clear()
+    assert gokart.build(RefreshRoot(name=name), reset_register=False, **options) == expected
+    assert _runs.count('refreshable') == 1
+
+
+def test_shared_chain_registration_scales_linearly():
+    from gokart.incremental_scheduler import IncrementalScheduler
+
+    def count_hashes(size):
+        calls = 0
+
+        class TaskId(str):
+            def __hash__(self):
+                nonlocal calls
+                calls += 1
+                return super().__hash__()
+
+        scheduler = IncrementalScheduler()
+        ids = [TaskId(str(i)) for i in range(size)]
+        scheduler.add_task(task_id='root', worker='worker', deps=ids)
+        for i, task_id in enumerate(ids):
+            scheduler.add_task(task_id=task_id, worker='worker', deps=ids[max(0, i - 1) : i])
+        assert scheduler.get_work(worker='worker')['task_id'] == ids[0]
+        return calls
+
+    assert count_hashes(256) < 3 * count_hashes(128)

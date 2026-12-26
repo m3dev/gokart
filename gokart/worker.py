@@ -828,6 +828,9 @@ class Worker:
             )
         cast(Any, notifications).send_error_email(subject, error_message)
 
+    def _already_scheduled(self, task: Task) -> bool:
+        return isinstance(self._scheduler, IncrementalScheduler) and task.task_id in self._scheduled_tasks and not self._scheduler.is_done(task.task_id)
+
     def add(self, task: Task, multiprocess: bool = False, processes: int = 0) -> bool:
         """
         Add a Task for the worker to check and possibly schedule and run.
@@ -843,7 +846,7 @@ class Worker:
             or self._config.retry_external_tasks
         ):
             raise ValueError('The incremental scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
-        if isinstance(self._scheduler, IncrementalScheduler) and task.task_id in self._scheduled_tasks:
+        if self._already_scheduled(task):
             return True
         if self._first_task is None and hasattr(task, 'task_id'):
             self._first_task = task.task_id
@@ -865,7 +868,7 @@ class Worker:
                 task_id, is_complete = queue.get()
                 queue_size -= 1
                 for next in self._add(seen[task_id], is_complete):
-                    if isinstance(self._scheduler, IncrementalScheduler) and next.task_id in self._scheduled_tasks:
+                    if self._already_scheduled(next):
                         continue
                     if next.task_id not in seen:
                         self._validate_task(next)
@@ -956,8 +959,6 @@ class Worker:
         for dependency_id in self._output_release_tracker.finish(finished_task_id):
             # WHY: if a released task is required again (e.g. yielded by a run() the generator check missed), a cached "complete"
             # would let the yielding task load the removed output and fail instead of re-running the released task.
-            if isinstance(self._scheduler, IncrementalScheduler):
-                self._scheduled_tasks.pop(dependency_id, None)
             if self._task_completion_cache is not None:
                 self._task_completion_cache.pop(dependency_id, None)
 

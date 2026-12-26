@@ -216,3 +216,11 @@ class TestReleaseInMemoryOutput:
             assert gokart.build(c, reset_register=False) == 'cba'
         finally:
             config.remove_option('gokart_worker', 'check_complete_on_run')
+
+
+def test_released_tasks_still_count_towards_limit(luigi_config):
+    luigi_config.set('gokart_worker', 'task_limit', '3')
+    task = _HelperYieldTask(static=_InMemoryTask(name='b', upstream=[_InMemoryTask(name='a')]), dynamic=_InMemoryTask(name='c'))
+    with pytest.raises(GokartBuildError):
+        gokart.build(task, scheduler='incremental', reset_register=False)
+    assert _in_memory_task_runs == ['a', 'b']

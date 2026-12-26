@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import heapq
 from collections import defaultdict
+from graphlib import TopologicalSorter
 from typing import Any, cast
 
 from luigi.scheduler import Scheduler
@@ -14,6 +15,7 @@ class IncrementalScheduler(Scheduler):
         self._ready: list[tuple[float, float, str]] = []
         self._pending: set[str] = set()
         self._dependents: dict[str, set[str]] = defaultdict(set)
+        self._changed: set[str] = set()
         self._worker_bound = False
         self._yielded: dict[str, set[str]] = defaultdict(set)
 
@@ -38,16 +40,19 @@ class IncrementalScheduler(Scheduler):
                     self._enqueue(child)
                     stack.append(child)
 
-    def _check_cycle(self, task: Any) -> None:
-        stack = list(task.deps)
+    def is_done(self, task_id: str) -> bool:
+        return cast(Any, self)._state.get_task(task_id).status == DONE
+
+    def _check_cycles(self) -> None:
+        graph = TopologicalSorter[str]()
         seen: set[str] = set()
-        while stack:
-            dependency = stack.pop()
-            if dependency == task.id:
-                raise ValueError(f'Dependency cycle at {task.id}')
-            if dependency not in seen:
-                seen.add(dependency)
-                stack.extend(cast(Any, self)._state.get_task(dependency).deps)
+        while self._changed:
+            task_id = self._changed.pop()
+            seen.add(task_id)
+            deps = cast(Any, self)._state.get_task(task_id).deps
+            graph.add(task_id, *deps)
+            self._changed.update(dep for dep in deps if dep not in seen)
+        graph.prepare()
 
     def add_task(self, *args: Any, **kwargs: Any) -> None:
         if kwargs.get('resources'):
@@ -68,12 +73,12 @@ class IncrementalScheduler(Scheduler):
             self._pending.add(task.id)
             task.deps = {dep for dep in task.deps if state.get_task(dep).status != DONE}
             if task.deps:
-                self._check_cycle(task)
+                self._changed.add(task.id)
                 for dep in task.deps:
                     self._dependents[dep].add(task.id)
             if new_deps := kwargs.get('new_deps'):
                 previous = self._yielded[task.id]
-                if not task.deps and previous.issuperset(new_deps):
+                if previous.issuperset(new_deps):
                     raise ValueError(f'Yielded dependencies made no progress for {task.id}')
                 previous.update(new_deps)
             self._enqueue(task)
@@ -81,6 +86,8 @@ class IncrementalScheduler(Scheduler):
     def get_work(
         self, host: str | None = None, assistant: bool = False, current_tasks: list[str] | None = None, worker: str | None = None, **kwargs: Any
     ) -> dict[str, Any]:
+        if self._changed:
+            self._check_cycles()
         chosen = None
         while self._ready:
             priority, _, task_id = heapq.heappop(self._ready)
