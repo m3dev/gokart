@@ -97,9 +97,16 @@ def _event_handler(event: str) -> Callable[[_F], _F]:
 
 
 # Cache type identities only: user-defined metaclasses can be unhashable or compare equal.
-_PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, frozenset, type(None))))
+_PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, set, frozenset, type(None))))
 _NON_PARAMETER_TYPES = _PLAIN_TYPES.union(map(id, map(type, vars(object).values())), {id(type(cast(object, vars(luigi.Task).get('_abc_impl'))))})
-_LUIGI_PARAMETERS = (luigi.Parameter, luigi.IntParameter, luigi.BoolParameter, luigi.FloatParameter, luigi.ListParameter)
+_LUIGI_PARAMETERS = tuple(
+    cast(type[luigi.Parameter[Any]], cls)
+    for cls in vars(luigi.parameter).values()
+    if isinstance(cls, type)
+    and cls.__module__ == luigi.parameter.__name__
+    and getattr(cls, '__get__', None) in (luigi.Parameter.__get__, luigi.OptionalParameter.__get__, luigi.parameter.ChoiceListParameter.__get__)
+    and issubclass(cls, luigi.Parameter)
+)
 _CANDIDATE_TYPES = frozenset(map(id, (*_LUIGI_PARAMETERS, staticmethod, classmethod, ExplicitBoolParameter, TaskInstanceParameter, ListTaskInstanceParameter)))
 
 
@@ -196,6 +203,11 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def get_params(cls) -> list[tuple[str, luigi.Parameter[Any]]]:
         inherited = super().get_params
         if type(cls) is not type(luigi.Task) or getattr(inherited, '__func__', None) is not luigi.Task.get_params.__func__:
+            return cast(list[tuple[str, luigi.Parameter[Any]]], inherited())
+
+        if sys.version_info < (3, 13) and any(
+            type(value) is classmethod and type(value.__func__) is not types.FunctionType for base in cls.__mro__ for value in vars(base).values()
+        ):
             return cast(list[tuple[str, luigi.Parameter[Any]]], inherited())
 
         layout = tuple((tuple(namespace), tuple(map(id, map(type, namespace.values())))) for namespace in map(vars, cls.__mro__))

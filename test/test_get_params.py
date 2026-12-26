@@ -14,6 +14,8 @@ from gokart.task import _parameter_candidates
 def test_repeated_calls_reuse_candidate_names():
     class CandidateTask(TaskOnKart[int]):
         number = luigi.IntParameter()
+        date = luigi.DateParameter()
+        option = luigi.OptionalIntParameter()
 
     CandidateTask.get_params()
 
@@ -125,3 +127,26 @@ def test_descriptor_can_replace_a_later_attribute():
         later = None
 
     assert 'later' in dict(ReplacingTask.get_params())
+
+
+def test_constructed_task_avoids_full_scan():
+    class ConstructedTask(TaskOnKart[int]):
+        number: luigi.IntParameter = luigi.IntParameter()
+
+    task = ConstructedTask(number=1)
+    profile = cProfile.Profile()
+    profile.runcall(task.get_params)
+    assert all(entry.code is not luigi.Task.get_params.__func__.__code__ for entry in profile.getstats())
+
+
+def test_classmethod_wrapping_descriptor():
+    class WrappedTask(TaskOnKart[int]):
+        @classmethod
+        @property
+        def earlier(cls):  # pyright: ignore[reportDeprecated]
+            cls.later = luigi.IntParameter()
+
+        later = None
+
+    actual = WrappedTask.get_params()
+    assert [name for name, _ in actual] == [name for name, _ in luigi.Task.get_params.__func__(WrappedTask)]
