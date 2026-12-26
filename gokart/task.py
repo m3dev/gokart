@@ -535,22 +535,29 @@ class TaskOnKart(luigi.Task, Generic[T]):
         return hashlib.md5(str(dependencies).encode()).hexdigest()
 
     def _get_input_targets(self, target: None | str | TargetOnKart | TaskOnKart[Any] | list[TaskOnKart[Any]]) -> FlattenableItems[TargetOnKart]:
-        if target is None:
-            return self.input()
-        if isinstance(target, str):
-            input = self.input()
-            if not isinstance(input, dict):
-                raise TypeError(f'input must be dict[str, TargetOnKart], but {type(input)} is passed.')
-            result: FlattenableItems[TargetOnKart] = input[target]
-            return result
-        if isinstance(target, Iterable):
-            return [self._get_input_targets(t) for t in target]
-        if isinstance(target, TaskOnKart):
-            requires_unique_ids = [task.make_unique_id() for task in flatten(self.requires())]
-            if target.make_unique_id() not in requires_unique_ids:
-                raise ValueError(f'{target} should be in requires method')
-            return target.output()
-        return target
+        required_ids: set[str] | None = None
+
+        def resolve(target: None | str | TargetOnKart | TaskOnKart[Any] | list[TaskOnKart[Any]]) -> FlattenableItems[TargetOnKart]:
+            nonlocal required_ids
+            if target is None:
+                return self.input()
+            if isinstance(target, str):
+                input = self.input()
+                if not isinstance(input, dict):
+                    raise TypeError(f'input must be dict[str, TargetOnKart], but {type(input)} is passed.')
+                result: FlattenableItems[TargetOnKart] = input[target]
+                return result
+            if isinstance(target, Iterable):
+                return [resolve(t) for t in target]
+            if isinstance(target, TaskOnKart):
+                if required_ids is None:
+                    required_ids = {task.make_unique_id() for task in flatten(self.requires())}
+                if target.make_unique_id() not in required_ids:
+                    raise ValueError(f'{target} should be in requires method')
+                return target.output()
+            return target
+
+        return resolve(target)
 
     def _get_output_target(self, target: None | str | TargetOnKart) -> TargetOnKart:
         if target is None:

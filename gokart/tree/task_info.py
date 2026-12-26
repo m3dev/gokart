@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 from gokart._pandas import import_pandas
 from gokart.target import make_target
 from gokart.task import TaskOnKart
-from gokart.tree.task_info_formatter import make_task_info_tree, make_tree_info, make_tree_info_table_list
+from gokart.tree.task_info_formatter import format_task_info_tree, make_task_info_tree, make_tree_info_table_list
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -31,9 +31,7 @@ def make_task_info_as_tree_str(task: TaskOnKart[Any], details: bool = False, abb
     - tree_info : str
         Formatted task dependency tree.
     """
-    task_info = make_task_info_tree(task, ignore_task_names=ignore_task_names)
-    result = make_tree_info(task_info=task_info, indent='', last=True, details=details, abbr=abbr, visited_tasks=set())
-    return result
+    return format_task_info_tree(task, ignore_task_names, details=details, abbr=abbr)
 
 
 def make_task_info_as_table(task: TaskOnKart[Any], ignore_task_names: list[str] | None = None) -> pd.DataFrame:
