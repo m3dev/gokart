@@ -97,16 +97,23 @@ def _event_handler(event: str) -> Callable[[_F], _F]:
 
 
 # Cache type identities only: user-defined metaclasses can be unhashable or compare equal.
-_NON_PARAMETER_TYPES = frozenset(
-    map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, frozenset, type(None), types.WrapperDescriptorType, types.MethodDescriptorType))
-)
+_PLAIN_TYPES = frozenset(map(id, (types.FunctionType, property, str, int, float, bool, tuple, dict, frozenset, type(None))))
+_NON_PARAMETER_TYPES = _PLAIN_TYPES.union(map(id, map(type, vars(object).values())), {id(type(cast(object, vars(luigi.Task).get('_abc_impl'))))})
+_LUIGI_PARAMETERS = (luigi.Parameter, luigi.IntParameter, luigi.BoolParameter, luigi.FloatParameter, luigi.ListParameter)
+_CANDIDATE_TYPES = frozenset(map(id, (*_LUIGI_PARAMETERS, staticmethod, classmethod, ExplicitBoolParameter, TaskInstanceParameter, ListTaskInstanceParameter)))
 
 
 @functools.lru_cache(maxsize=128)
-def _parameter_candidates(layout: tuple[tuple[tuple[str, ...], tuple[int, ...]], ...]) -> list[str]:
-    return sorted(
-        {name for names, kinds in layout for name, kind in zip(names, kinds, strict=True) if kind not in _NON_PARAMETER_TYPES or name == 'task_family'}
-    )
+def _parameter_candidates(layout: tuple[tuple[tuple[str, ...], tuple[int, ...]], ...]) -> tuple[str, ...] | None:
+    names: set[str] = set()
+    for keys, kinds in layout:
+        for name, kind in zip(keys, kinds, strict=True):
+            if kind in _CANDIDATE_TYPES or name == 'task_family':
+                names.add(name)
+            # An unknown descriptor can replace a later attribute during Luigi's scan.
+            elif kind not in _NON_PARAMETER_TYPES:
+                return None
+    return tuple(sorted(names))
 
 
 class TaskOnKart(luigi.Task, Generic[T]):
@@ -187,13 +194,15 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     @classmethod
     def get_params(cls) -> list[tuple[str, luigi.Parameter[Any]]]:
-        if type(cls) is not type(luigi.Task):
-            return cast(list[tuple[str, luigi.Parameter[Any]]], super().get_params())
+        inherited = super().get_params
+        if type(cls) is not type(luigi.Task) or getattr(inherited, '__func__', None) is not luigi.Task.get_params.__func__:
+            return cast(list[tuple[str, luigi.Parameter[Any]]], inherited())
 
         layout = tuple((tuple(namespace), tuple(map(id, map(type, namespace.values())))) for namespace in map(vars, cls.__mro__))
-        params: list[tuple[str, luigi.Parameter[Any]]] = [
-            (name, value) for name in _parameter_candidates(layout) if isinstance(value := getattr(cls, name), luigi.Parameter)
-        ]
+        candidates = _parameter_candidates(layout)
+        if candidates is None:
+            return cast(list[tuple[str, luigi.Parameter[Any]]], inherited())
+        params: list[tuple[str, luigi.Parameter[Any]]] = [(name, value) for name in candidates if isinstance(value := getattr(cls, name), luigi.Parameter)]
         params.sort(key=lambda item: item[1]._counter)  # pyright: ignore[reportPrivateUsage]
         return params
 
