@@ -169,3 +169,32 @@ To output logs of each tasks, you can pass `~log_level` parameter to `~gokart.bu
 
 This feature is very useful for running `~gokart` on jupyter notebook.
 When some tasks are failed, an external dependency is missing, or a task was not run, gokart.build raises GokartBuildError. Its `status` attribute is the `luigi.LuigiStatusCode` of the build, which tells apart a missing external dependency (`MISSING_EXT`) or a task that was not run (`NOT_RUN`) from a failed task. gokart.build also raises GokartBuildError when the requested task did not complete although luigi reports `SUCCESS_WITH_RETRY` (every failed task succeeded on a retry, but e.g. an external dependency of the requested task is still missing); `status` is `SUCCESS_WITH_RETRY` then. `raised_exceptions` only holds the exceptions of failed task runs, so use `status` as the authoritative signal. With `workers > 1` (or a worker `timeout`, or `force_multiprocessing`), tasks run in worker processes, and each exception in `raised_exceptions` is a copy sent back by pickle: its `__traceback__` is lost, so the traceback in the worker process is added as a note (`__notes__`). An exception that can't be pickled and unpickled becomes `gokart.errors.ChildProcessTaskError`, which keeps the original type name, message and traceback as strings. If you have to get tracebacks, you should set `log_level` as `logging.DEBUG`.
+
+
+Local scheduling
+----------------
+
+The default scheduler is ``"luigi"``. For a single local worker, select ``"native"`` to
+let gokart manage task state, dispatch and build status in memory.
+
+.. code:: python
+
+    output = gokart.build(SampleTask(param='hello'), scheduler='native')
+
+Tasks still use Luigi parameters, targets and events. The native worker keeps yielded
+tasks in process, so they work with the default ``reset_register=True``. A task restarts
+after an incomplete yield. Make the code before each yield safe to repeat.
+
+Like ``"incremental"``, native scheduling propagates priority to dependencies,
+raises ``ValueError`` for cycles and fails a task if its inputs disappear before execution.
+A repeated incomplete yield at the same position with the same task IDs fails after
+``max_reschedules`` extra attempts. Independent branches can still finish.
+Failures raise ``GokartBuildError`` with a status and collected run exceptions.
+Native errors omit the Luigi execution summary.
+
+Native builds accept ``workers=1``, ``assistant=False``, ``parallel_scheduling=False``
+and ``parallel_scheduling_processes=0`` as environment options. Other environment
+options raise ``ValueError``. Remote scheduling, multiprocessing, batching, resources,
+task retries, scheduler messages, timeouts, keep-alive, external retries, task limits,
+process contexts and completion caching are unsupported. There is no scheduler UI
+for progress updates and no worker shutdown signal handler.

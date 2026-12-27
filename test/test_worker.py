@@ -17,6 +17,7 @@ from redis.lock import Lock
 import gokart
 from gokart.conflict_prevention_lock.task_lock import make_task_lock_params_for_run
 from gokart.scheduler.incremental import IncrementalScheduler
+from gokart.scheduler.native import NativeScheduler
 from gokart.worker import Worker, gokart_worker
 
 
@@ -276,9 +277,12 @@ class TestWorkerRunLock:
         assert held_during_run == [True]
         assert not fakeredis.FakeRedis(server=redis_server).exists(_run_lock_key(task))
 
-    def test_stalled_yield_releases_run_lock_before_worker_exit(self, redis_server: fakeredis.FakeServer) -> None:
+    @pytest.mark.parametrize('scheduler_type', [IncrementalScheduler, NativeScheduler])
+    def test_stalled_yield_releases_run_lock_before_worker_exit(
+        self, scheduler_type: type[IncrementalScheduler | NativeScheduler], redis_server: fakeredis.FakeServer
+    ) -> None:
         task = _StalledYield(should_lock_run=True)
-        with Worker(scheduler=IncrementalScheduler()) as worker:
+        with Worker(scheduler=scheduler_type()) as worker:
             assert worker.add(task)
             assert not worker.run()
             assert task.attempts == 3
