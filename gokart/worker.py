@@ -1269,6 +1269,7 @@ class Worker:
 
         task_process = self._create_task_process(task)
 
+        # Child processes cannot share the local queue, and draining it first could bypass an earlier result.
         if not task_process.use_multiprocessing and self.worker_processes == 1 and not self._running_tasks:
             task_process.send_result = self._local_results.put
         self._running_tasks[task_id] = task_process
