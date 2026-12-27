@@ -4,6 +4,7 @@ from typing import Any
 
 import luigi
 import pytest
+from luigi.task import externalize
 from luigi.task_register import Register
 
 import gokart
@@ -516,3 +517,41 @@ def test_negative_priority(scheduler):
     _runs.clear()
     gokart.build(NegativePriority(name='parent'), scheduler=scheduler, reset_register=False)
     assert _runs == ['earlier', 'later', 'parent']
+
+
+class Producer(Node):
+    @property
+    def priority(self):
+        return 10 if self.name == 'write_then_fail' else 0
+
+    def run(self):
+        self.dump('output')
+        raise RuntimeError('failed after writing')
+
+
+class ExternalConsumer(Node):
+    @property
+    def priority(self):
+        return 5
+
+    def run(self):
+        yield [externalize(Producer(name=self.name)), Node(name='new')]
+        self.dump('consumed')
+
+
+class ExternalizedRoot(Node):
+    def requires(self):
+        return [Producer(name=self.name), ExternalConsumer(name=self.name)]
+
+
+@pytest.mark.parametrize(('name', 'expected'), [('write_then_fail', luigi.LuigiStatusCode.FAILED), ('queued', luigi.LuigiStatusCode.MISSING_EXT)])
+def test_native_externalized_producer(name, expected):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(ExternalizedRoot(name=name), scheduler='native', reset_register=False)
+    assert error.value.status == expected
+    assert name not in _runs
+    if name == 'write_then_fail':
+        assert str(error.value.raised_exceptions[Producer(name=name).make_unique_id()][0]) == 'failed after writing'
+    else:
+        assert not error.value.raised_exceptions

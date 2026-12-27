@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, Unpack
 
 from luigi import LuigiStatusCode
-from luigi.task_status import DONE, FAILED, PENDING, UNKNOWN
+from luigi.task_status import DONE, FAILED, PENDING, RUNNING, UNKNOWN
 
 from gokart.scheduler.incremental import LocalDispatch
 from gokart.scheduler.protocol import PendingReply, PingReply, TaskUpdate
@@ -13,7 +13,7 @@ class _Task:
     id: str
     time: int
     priority: float = float('-inf')
-    status: str = UNKNOWN
+    status: str | None = None
     deps: set[str] = field(default_factory=set[str])
     workers: set[str] = field(default_factory=set[str])
 
@@ -35,10 +35,14 @@ class NativeScheduler(LocalDispatch):
 
     def _store(self, *args: Any, **kwargs: Any) -> None:
         task = self._lookup(kwargs['task_id'])
+        if task.status in (FAILED, UNKNOWN):
+            return
         task.status = kwargs['status']
         worker = kwargs['worker']
         if kwargs['runnable']:
             task.workers.add(worker)
+        elif kwargs['runnable'] is False and task.status != RUNNING:
+            task.workers.discard(worker)
         task.deps = set(kwargs.get('deps') or kwargs.get('new_deps') or ())
         self._update_priority(task, kwargs.get('priority', task.priority), worker)
 
