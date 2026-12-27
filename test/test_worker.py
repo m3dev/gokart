@@ -16,6 +16,7 @@ from redis.lock import Lock
 
 import gokart
 from gokart.conflict_prevention_lock.task_lock import make_task_lock_params_for_run
+from gokart.scheduler.incremental import IncrementalScheduler
 from gokart.worker import Worker, gokart_worker
 
 
@@ -234,6 +235,24 @@ def _fast_retry_config(force_multiprocessing: bool = False) -> gokart_worker:
     return gokart_worker(wait_interval=0.01, wait_jitter=0.0, force_multiprocessing=force_multiprocessing)
 
 
+class _NoOutput(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def run(self):
+        pass
+
+
+class _StalledYield(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    attempts = 0
+
+    def run(self) -> Any:
+        self.attempts += 1
+        assert self.attempts <= 3
+        assert self._run_lock_held
+        yield _NoOutput()
+
+
 class TestWorkerRunLock:
     @pytest.fixture(autouse=True)
     def _redis_lock_url(self, lock_config: Callable[..., None]) -> None:
@@ -256,6 +275,18 @@ class TestWorkerRunLock:
 
         assert held_during_run == [True]
         assert not fakeredis.FakeRedis(server=redis_server).exists(_run_lock_key(task))
+
+    def test_stalled_yield_releases_run_lock_before_worker_exit(self, redis_server: fakeredis.FakeServer) -> None:
+        task = _StalledYield(should_lock_run=True)
+        with Worker(scheduler=IncrementalScheduler()) as worker:
+            assert worker.add(task)
+            assert not worker.run()
+            assert task.attempts == 3
+            assert not worker._yield_attempts
+            assert not worker._running_tasks
+            assert not worker._run_locks
+            assert not task._run_lock_held
+            assert not fakeredis.FakeRedis(server=redis_server).exists(_run_lock_key(task))
 
     def test_completion_is_checked_after_lock_is_acquired(self, monkeypatch: pytest.MonkeyPatch, redis_server: fakeredis.FakeServer) -> None:
         task = _make_run_lock_task()
