@@ -19,6 +19,7 @@ from luigi.task import Task
 from gokart.in_memory.repository import in_memory_scope
 from gokart.pandas_type_config import PandasTypeConfig
 from gokart.scheduler.incremental import IncrementalScheduler
+from gokart.scheduler.protocol import LuigiScheduler, SchedulerProtocol
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
@@ -70,7 +71,7 @@ class WorkerProtocol(Protocol):
     This protocol is determined by luigi.worker.Worker.
     """
 
-    def add(self, task: TaskOnKart[Any]) -> bool: ...
+    def add(self, task: Task, multiprocess: bool = False, processes: int = 0) -> bool: ...
 
     def run(self) -> bool: ...
 
@@ -89,16 +90,20 @@ class WorkerSchedulerFactory:
         self._on_child_process_failure = on_child_process_failure
 
     def create_local_scheduler(self) -> luigi_scheduler.Scheduler:
+        # Pyright checks both assignments against the protocol and narrows local to the concrete return types.
+        local: LuigiScheduler
         if self._incremental:
-            return IncrementalScheduler()
-        return luigi_scheduler.Scheduler(prune_on_get_work=True, record_task_history=False)
+            local = IncrementalScheduler()
+        else:
+            local = luigi_scheduler.Scheduler(prune_on_get_work=True, record_task_history=False)
+        return local
 
     def create_remote_scheduler(self, url: str) -> rpc.RemoteScheduler:
         if self._incremental:
             raise ValueError('The incremental scheduler is local only')
         return rpc.RemoteScheduler(url)
 
-    def create_worker(self, scheduler: luigi_scheduler.Scheduler, worker_processes: int, assistant: bool = False) -> WorkerProtocol:
+    def create_worker(self, scheduler: SchedulerProtocol | luigi_scheduler.Scheduler, worker_processes: int, assistant: bool = False) -> WorkerProtocol:
         return Worker(scheduler=scheduler, worker_processes=worker_processes, assistant=assistant, on_child_process_failure=self._on_child_process_failure)
 
 
