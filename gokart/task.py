@@ -721,13 +721,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def _get_module_versions(self) -> str:
         module_versions: list[str] = []
         top_level_module_names = {v.__name__.split('.')[0] for v in globals().values() if isinstance(v, types.ModuleType)}
-        top_level_module_names.add('pandas')
         for x in sorted(name for name in top_level_module_names if '_' not in name):
-            if x == 'pandas':
-                pandas_version: str | None = getattr(sys.modules.get('pandas'), '__version__', None)
-                if pandas_version is not None:
-                    module_versions.append(f'pandas=={pandas_version}')
-                continue
             module = import_module(x)
             if '__version__' in dir(module):
                 if isinstance(module.__version__, str):
