@@ -132,6 +132,11 @@ class _DeleteOnCloseFile(io.FileIO):
             pass
 
 
+def is_temporary_download(file: object) -> bool:
+    # Luigi's FileWrapper and TextWrapper expose the raw file through the buffered reader.
+    return isinstance(getattr(file, 'raw', None), _DeleteOnCloseFile)
+
+
 class GCSClient:
     """The subset of luigi.target.FileSystem that gokart uses. Only covers single objects; gokart never treats gs:// paths as directories."""
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import pytest
 from luigi import LocalTarget
 
 from gokart.file_processor import CsvFileProcessor, FeatherFileProcessor, JsonFileProcessor, NdjsonFileProcessor, ParquetFileProcessor
+from gokart.target import make_target
 
 if TYPE_CHECKING:
     import polars as pl
@@ -523,6 +525,37 @@ class TestLazyFrameSupport:
 
             assert isinstance(loaded, pl.LazyFrame)
             assert loaded.collect().equals(df)
+
+    @pytest.mark.parametrize('extension', ['csv', 'parquet', 'feather'])
+    def test_gcs_lazy_load_survives_download_cleanup(self, tmp_path, monkeypatch, extension):
+        pytest.importorskip('google.cloud.storage')
+        from gokart._gcs import GCSClient
+
+        df = pl.DataFrame({'a': [1, 2], 'b': [3, 4]})
+        source = tmp_path / f'data.{extension}'
+        if extension == 'csv':
+            df.write_csv(source)
+            processor = CsvFileProcessor(dataframe_type='polars-lazy')
+        elif extension == 'parquet':
+            df.write_parquet(source)
+            processor = ParquetFileProcessor(dataframe_type='polars-lazy')
+        else:
+            df.write_ipc(source)
+            processor = FeatherFileProcessor(store_index_in_feather=False, dataframe_type='polars-lazy')
+
+        downloads = []
+
+        def download_to_filename(self, path, filename):
+            shutil.copyfile(source, filename)
+            downloads.append(Path(filename))
+
+        monkeypatch.setattr(GCSClient, '_download_to_filename', download_to_filename)
+        target = make_target(f'gs://test-bucket/data.{extension}', processor=processor)
+        loaded = target.load()
+
+        assert downloads and all(not path.exists() for path in downloads)
+        assert isinstance(loaded, pl.LazyFrame)
+        assert loaded.collect().equals(df)
 
     def test_csv_dump_lazyframe(self):
         """Test dumping a LazyFrame to CSV"""
