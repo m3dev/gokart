@@ -1,3 +1,4 @@
+import datetime
 import unittest
 from typing import Any
 
@@ -19,6 +20,10 @@ class _DummyInvalidSubClassTask(TaskOnKart[Any]):
     task_namespace = __name__
 
 
+class _DummyDatedSubTask(_DummySubTask):
+    day: luigi.DateParameter = luigi.DateParameter()
+
+
 class _DummyTask(TaskOnKart[Any]):
     task_namespace = __name__
     param: luigi.IntParameter = luigi.IntParameter()
@@ -37,6 +42,26 @@ class TaskInstanceParameterTest(unittest.TestCase):
         s = gokart.TaskInstanceParameter().serialize(original)
         parsed = gokart.TaskInstanceParameter().parse(s)
         self.assertEqual(parsed.task_id, original.task_id)
+
+    def test_parse_dict_preserves_input(self):
+        parameter = TaskInstanceParameter[_DummyDatedSubTask]()
+        payload: dict[str, Any] = {'type': _DummyDatedSubTask.get_task_family(), 'params': {'day': '2026-12-29'}}
+        expected = _DummyDatedSubTask(day=datetime.date(2026, 12, 29))
+
+        self.assertEqual(parameter.parse(payload).task_id, expected.task_id)
+        self.assertEqual(parameter.parse(payload).task_id, expected.task_id)
+        self.assertEqual(payload['params'], {'day': '2026-12-29'})
+
+    def test_parse_nested_dict_preserves_input(self):
+        parameter = TaskInstanceParameter[_DummyTask]()
+        nested = {'type': _DummyDatedSubTask.get_task_family(), 'params': {'day': '2026-12-29'}}
+        payload: dict[str, Any] = {'type': _DummyTask.get_task_family(), 'params': {'param': '2', 'task': nested}}
+        expected = _DummyTask(param=2, task=_DummyDatedSubTask(day=datetime.date(2026, 12, 29)))
+
+        self.assertEqual(parameter.parse(payload).task_id, expected.task_id)
+        self.assertEqual(parameter.parse(payload).task_id, expected.task_id)
+        self.assertEqual(payload['params'], {'param': '2', 'task': nested})
+        self.assertEqual(nested['params'], {'day': '2026-12-29'})
 
     def test_serialize_and_parse_list_params(self):
         original = _DummyListTask(param=2)
