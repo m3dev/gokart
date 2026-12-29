@@ -50,6 +50,8 @@ class RequiredTask(NamedTuple):
 
 
 def _make_requires_info(requires: Any) -> FlattenableItems[RequiredTask]:
+    if requires is None:
+        return []
     if isinstance(requires, TaskOnKart):
         task = cast(TaskOnKart[Any], requires)
         return RequiredTask(name=type(task).__name__, unique_id=task.make_unique_id())
