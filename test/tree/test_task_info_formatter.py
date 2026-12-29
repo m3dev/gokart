@@ -41,10 +41,27 @@ class TestMakeRequiresInfo(unittest.TestCase):
         expected = {key: RequiredTask(name=require.__class__.__name__, unique_id=require.make_unique_id()) for key, require in requires.items()}
         self.assertEqual(resulted, expected)
 
+    def test_make_requires_info_with_none(self):
+        self.assertEqual(_make_requires_info(None), [])
+        self.assertEqual(_make_requires_info({'optional': None}), {'optional': []})
+
     def test_make_requires_info_with_invalid(self):
         requires = [1, 2]
         with self.assertRaises(TypeError):
             _make_requires_info(requires=requires)
+
+
+class _NoDependenciesTask(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def requires(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        return None
+
+    def output(self):
+        return self.make_target('output.pkl')
+
+    def run(self):
+        self.dump('ok')
 
 
 _detail_calls: Counter[str] = Counter()
@@ -94,6 +111,15 @@ class TestMakeTaskInfoTree(unittest.TestCase):
 
     def _diamond_root(self) -> _CountingTask:
         return _CountingTask(name='A', dependencies=_DIAMOND['A'], workspace_directory=self._tmp.name)
+
+    def test_tree_accepts_none_dependencies(self):
+        task = _NoDependenciesTask(workspace_directory=self._tmp.name)
+        self.assertEqual(gokart.build(task), 'ok')
+
+        info = make_task_info_tree(task)
+
+        self.assertEqual(info.requires, [])
+        self.assertEqual(info.children_task_infos, [])
 
     def test_tree_only_reads_details_when_requested(self):
         root = self._diamond_root()
