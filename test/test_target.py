@@ -149,6 +149,18 @@ class LocalTargetTest(unittest.TestCase):
 
         pd.testing.assert_frame_equal(loaded, obj)
 
+    def test_save_and_load_feather_with_timezone_aware_index(self):
+        for name in [None, 'time']:
+            with self.subTest(name=name):
+                obj = pd.DataFrame({'a': [1, 2]}, index=pd.DatetimeIndex(['2026-01-01 09:00', '2026-01-02 09:00'], tz='Asia/Tokyo', name=name))
+                file_path = os.path.join(self.temporary_directory, 'test.feather')
+
+                target = make_target(file_path=file_path, unique_id=None)
+                target.dump(obj)
+                loaded = target.load()
+
+                pd.testing.assert_frame_equal(loaded, obj)
+
     def test_save_and_load_feather_without_store_index_in_feather(self):
         obj = pd.DataFrame({'a': [1, 2], 'b': [3, 4]}, index=pd.Index([33, 44], name='object_index')).reset_index()
         file_path = os.path.join(self.temporary_directory, 'test.feather')
