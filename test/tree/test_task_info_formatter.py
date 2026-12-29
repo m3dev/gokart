@@ -56,7 +56,7 @@ class _NoDependenciesTask(gokart.TaskOnKart[str]):
 
     def requires(self):  # pyright: ignore[reportIncompatibleMethodOverride]
         return None
-     
+
     def output(self):
         return self.make_target('output.pkl')
 
