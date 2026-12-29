@@ -57,7 +57,7 @@ class TaskInstanceParameter(luigi.Parameter[TASK_ON_KART_TYPE], Generic[TASK_ON_
 
     @staticmethod
     def _recursive(param_dict: dict[str, Any]) -> Any:
-        params = param_dict['params']
+        params = dict(param_dict['params'])
         task_cls = cast('type[TaskOnKart[Any]]', cast(Any, task_register.Register).get_task_cls(param_dict['type']))
         for key, value in cast(list[tuple[str, luigi.Parameter[Any]]], task_cls.get_params()):
             if key in params:
