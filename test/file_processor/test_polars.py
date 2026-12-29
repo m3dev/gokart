@@ -550,10 +550,24 @@ class TestLazyFrameSupport:
             downloads.append(Path(filename))
 
         monkeypatch.setattr(GCSClient, '_download_to_filename', download_to_filename)
+
+        read_sources = []
+        if extension != 'csv':
+            reader_name = 'read_parquet' if extension == 'parquet' else 'read_ipc'
+            original_read = getattr(pl, reader_name)
+
+            def read_from_path(source, *args, **kwargs):
+                read_sources.append(source)
+                return original_read(source, *args, **kwargs)
+
+            monkeypatch.setattr(pl, reader_name, read_from_path)
+
         target = make_target(f'gs://test-bucket/data.{extension}', processor=processor)
         loaded = target.load()
 
         assert downloads and all(not path.exists() for path in downloads)
+        if extension != 'csv':
+            assert read_sources == [str(downloads[0])]
         assert isinstance(loaded, pl.LazyFrame)
         assert loaded.collect().equals(df)
 

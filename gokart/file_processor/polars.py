@@ -40,9 +40,11 @@ def _to_dataframe(obj: Any) -> pl.DataFrame:
 
 def _load_from_path_or_bytes(file: Any, *, lazy: bool, scan: Callable[[Any], pl.LazyFrame], read: Callable[[Any], pl.DataFrame]) -> pl.DataFrame | pl.LazyFrame:
     # an S3 stream (ReadableS3File) has no local path that polars can scan, so it is read into memory first
-    if ObjectStorage.is_buffered_reader(file) and not (lazy and is_temporary_download(file)):
+    if ObjectStorage.is_buffered_reader(file):
+        # Read temporary GCS downloads eagerly before the target removes them.
+        if lazy and is_temporary_download(file):
+            return read(file.name).lazy()
         return scan(file.name) if lazy else read(file.name)
-    # GCS downloads are removed when the target closes, before a lazy scan can run.
     df = read(BytesIO(file.read()))
     return df.lazy() if lazy else df
 
