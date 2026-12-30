@@ -164,10 +164,13 @@ Every task has a parameter named :attr:`~gokart.task.TaskOnKart.fix_random_seed_
 
 .. code:: python
 
-    import gokart
     import random
-    import numpy
+    from typing import Any
+
+    import numpy as np
     import torch
+
+    import gokart
 
     class Task(gokart.TaskOnKart[dict[str, Any]]):
         def run(self):
@@ -186,10 +189,11 @@ Every task has a parameter named :attr:`~gokart.task.TaskOnKart.fix_random_seed_
 
 ::
 
-    # //--- The output is as follows every time. ---
-    # {'random': [65, 41, 61, 37, 55, 81, 48, 2, 94, 21],
-    #   'numpy': [79, 86, 5, 22, 79, 98, 56, 40, 81, 37], 'torch': []}
-    #   'torch': [0.14460121095180511, -0.11649507284164429,
+    # //--- One possible result. The values are not guaranteed to be the same on every run or environment,
+    # //--- because other code (e.g. luigi's temporary file names) may also consume random numbers.
+    # {'random': [75, 77, 2, 28, 65, 41, 61, 37, 55, 81],
+    #  'numpy': [79, 86, 5, 22, 79, 98, 56, 40, 81, 37],
+    #  'torch': [0.14460121095180511, -0.11649507284164429,
     #            0.6928958296775818, -0.916053831577301, 0.7317505478858948]}
 
 This will be useful for using Machine Learning Libraries.
