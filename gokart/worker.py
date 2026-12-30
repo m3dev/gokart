@@ -1453,29 +1453,31 @@ class Worker:
         try:
             # An interrupt may arrive before the child creates its process group.
             process.kill()
-            try:
-                with contextlib.suppress(psutil.NoSuchProcess):
-                    if psutil.Process(pid).ppid() == os.getpid():
-                        os.killpg(pid, signal.SIGKILL)
-            finally:
-                process.join()
+            with contextlib.suppress(ProcessLookupError, psutil.NoSuchProcess, PermissionError, psutil.AccessDenied):
+                if psutil.Process(pid).ppid() == os.getpid():
+                    os.killpg(pid, signal.SIGKILL)
+            process.join()
+        except (PermissionError, psutil.AccessDenied):
+            logger.warning('Cannot stop native process %s.', pid, exc_info=True)
+        else:
             deadline = time.monotonic() + 1
             while time.monotonic() < deadline:
-                os.killpg(pid, 0)
-                members, verified = _native_group_members(pid)
-                if not members and verified:
+                try:
+                    os.killpg(pid, 0)
+                    members, verified = _native_group_members(pid)
+                    if not members and verified:
+                        return
+                    # Starting a sibling can reap the leader. Only signal identified survivors after reaping.
+                    if psutil.pid_exists(pid):
+                        return
+                    for member in members:
+                        with contextlib.suppress(psutil.NoSuchProcess):
+                            member.kill()
+                except ProcessLookupError:
                     return
-                # Starting a sibling can reap the leader. Only signal identified survivors after reaping.
-                if psutil.pid_exists(pid):
-                    return
-                for member in members:
-                    with contextlib.suppress(psutil.NoSuchProcess):
-                        member.kill()
+                except (PermissionError, psutil.AccessDenied):
+                    logger.debug('Cannot verify termination of task group %s.', pid, exc_info=True)
                 time.sleep(0.01)
-        except ProcessLookupError:
-            return
-        except (PermissionError, psutil.AccessDenied):
-            logger.warning('Cannot verify termination of task group %s.', pid)
         if task_id in self._run_locks:
             logger.warning('Leaving the run lock of %s to expire.', task_id)
             self._run_lock_heartbeat.remove(self._run_locks.pop(task_id))

@@ -291,8 +291,8 @@ class TestWorkerRunLock:
             external.release()
             assert worker.run()
 
-    @pytest.mark.parametrize('denied', [None, PermissionError, psutil.AccessDenied])
-    def test_native_interrupt(self, redis_server: fakeredis.FakeServer, monkeypatch: pytest.MonkeyPatch, denied) -> None:
+    @pytest.mark.parametrize(('denied', 'persistent'), [(None, False), (PermissionError, False), (PermissionError, True), (psutil.AccessDenied, True)])
+    def test_native_interrupt(self, redis_server: fakeredis.FakeServer, monkeypatch: pytest.MonkeyPatch, denied, persistent: bool) -> None:
         task = _ForkingTask(random_id=uuid.uuid4().hex, should_lock_run=True)
         client = fakeredis.FakeRedis(server=redis_server)
         pid = child = None
@@ -308,10 +308,14 @@ class TestWorkerRunLock:
             assert client.exists(_run_lock_key(task))
             if denied is not None:
                 killpg = os.killpg
+                probes = 0
 
                 def signal_group(group: int, sig: int) -> None:
+                    nonlocal probes
                     if not sig:
-                        raise denied()
+                        probes += 1
+                        if persistent or probes == 1:
+                            raise denied()
                     killpg(group, sig)
 
                 monkeypatch.setattr(os, 'killpg', signal_group)
@@ -324,7 +328,7 @@ class TestWorkerRunLock:
             while child.status() != psutil.STATUS_ZOMBIE:
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
-        assert bool(client.exists(_run_lock_key(task))) == (denied is not None)
+        assert bool(client.exists(_run_lock_key(task))) == persistent
 
     @pytest.fixture(autouse=True)
     def _redis_lock_url(self, lock_config: Callable[..., None]) -> None:
