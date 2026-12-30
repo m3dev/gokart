@@ -122,7 +122,12 @@ def test_unsupported_task(scheduler, task_type):
     assert not _runs
 
 
-@pytest.mark.parametrize('options', [{'workers': 2}, {'workers': 0}, {'assistant': True}, {'parallel_scheduling': True, 'parallel_scheduling_processes': 1}])
+def test_incremental_rejects_multiple_workers():
+    with pytest.raises(ValueError, match='incremental'):
+        gokart.build(Node(name='root'), scheduler='incremental', workers=2, reset_register=False)
+
+
+@pytest.mark.parametrize('options', [{'workers': 0}, {'assistant': True}, {'parallel_scheduling': True, 'parallel_scheduling_processes': 1}])
 @pytest.mark.parametrize('scheduler', ['incremental', 'native'])
 def test_unsupported_options(scheduler, options):
     _runs.clear()
@@ -556,7 +561,7 @@ def test_native_cleanup():
     with pytest.raises(ValueError, match='cycle'):
         gokart.build(Node(name='cycle'), scheduler='native', reset_register=False)
     with pytest.raises(ValueError, match='native'):
-        gokart.build(Node(name='other'), scheduler='native', reset_register=False, workers=2)
+        gokart.build(Node(name='other'), scheduler='native', reset_register=False, workers=0)
     assert handlers() == before
     assert gokart.build(Node(name='last'), scheduler='native', reset_register=False) == 'last'
     assert len(error.value.raised_exceptions[Node(name='fail').make_unique_id()]) == 1

@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import Mock, patch
 import fakeredis
 import luigi
 import luigi.worker
+import psutil
 import pytest
 from luigi import scheduler
 from redis.lock import Lock
@@ -254,7 +256,37 @@ class _StalledYield(gokart.TaskOnKart[str]):
         yield _NoOutput()
 
 
+class _ForkingTask(_RunLockTask):
+    def _run(self):
+        if os.fork() == 0:
+            Path('grandchild').write_text(str(os.getpid()))
+            time.sleep(5)
+            os._exit(0)
+        time.sleep(5)
+
+
 class TestWorkerRunLock:
+    def test_native_interrupt(self, redis_server: fakeredis.FakeServer) -> None:
+        task = _ForkingTask(random_id=uuid.uuid4().hex, should_lock_run=True)
+        client = fakeredis.FakeRedis(server=redis_server)
+        pid = child = None
+        with pytest.raises(KeyboardInterrupt), Worker(scheduler=NativeScheduler(), worker_processes=2) as worker:
+            assert worker.add(task)
+            worker._run_task(task.task_id)
+            pid = worker._running_tasks[task.task_id].pid
+            deadline = time.monotonic() + 3
+            while not Path('grandchild').exists() or not Path('grandchild').read_text():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            child = psutil.Process(int(Path('grandchild').read_text()))
+            assert client.exists(_run_lock_key(task))
+            raise KeyboardInterrupt
+        assert pid is not None and child is not None
+        with pytest.raises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
+        assert not client.exists(_run_lock_key(task))
+
     @pytest.fixture(autouse=True)
     def _redis_lock_url(self, lock_config: Callable[..., None]) -> None:
         lock_config(url='redis://0.0.0.0:12345', timeout='180')
