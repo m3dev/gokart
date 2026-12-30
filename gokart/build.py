@@ -166,10 +166,10 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
             logger.info(output.read())
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP):
             tree = make_task_info_as_tree_str(task)
-            TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
+            task.make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP):
             table = make_task_info_as_table(task)
-            TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.pkl').dump(table)
+            task.make_target(f'log/task_info/{type(task).__name__}.pkl').dump(table)
         case _:
             raise ValueError(f'Unsupported TaskDumpConfig: {task_dump_config}')
 

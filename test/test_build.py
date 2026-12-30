@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import logging
@@ -21,6 +22,7 @@ import gokart
 from gokart.build import GokartBuildError, LoggerConfig, TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, process_task_info
 from gokart.build import logger as build_logger
 from gokart.errors import ChildProcessTaskError
+from gokart.tree.task_info import make_task_info_as_table
 from gokart.utils import add_config
 
 
@@ -213,16 +215,40 @@ class ProcessTaskInfoTest(unittest.TestCase):
                 handler.close()
                 self.assertIn(member=str(task.make_unique_id()), container=log_stream.getvalue())
 
-    @patch('luigi.LocalTarget', new=lambda path, **kwargs: luigi.mock.MockTarget(path, **kwargs))
-    def test_process_task_info_dump_tree(self):
-        luigi.mock.MockFileSystem().clear()
-        task = _DummyTask(param='test')
+    def test_process_task_info_dump_tree_writes_under_task_workspace_directory(self):
+        with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as cwd:
+            task = _DummyTask(param='test', workspace_directory=os.path.join(workspace, 'custom') + '/')
 
-        process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP))
+            with _chdir(cwd):
+                process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP))
 
-        dumped = gokart.TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').load()
-        # WHY: a .txt target loads back as a list of lines.
-        self.assertEqual(gokart.make_task_info_as_tree_str(task).split('\n'), dumped)
+            dumped = task.make_target(f'log/task_info/{type(task).__name__}.txt').load()
+            # WHY: a .txt target loads back as a list of lines.
+            self.assertEqual(gokart.make_task_info_as_tree_str(task).split('\n'), dumped)
+            self.assertTrue(os.path.exists(task.make_target(f'log/task_info/{type(task).__name__}.txt').path()))
+            self.assertFalse(os.path.exists(os.path.join(cwd, 'resources')))
+
+    def test_process_task_info_dump_table_writes_under_task_workspace_directory(self):
+        with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as cwd:
+            task = _DummyTask(param='test', workspace_directory=os.path.join(workspace, 'custom') + '/')
+
+            with _chdir(cwd):
+                process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP))
+
+            dumped = task.make_target(f'log/task_info/{type(task).__name__}.pkl').load()
+            self.assertEqual(make_task_info_as_table(task).shape, dumped.shape)
+            self.assertTrue(os.path.exists(task.make_target(f'log/task_info/{type(task).__name__}.pkl').path()))
+            self.assertFalse(os.path.exists(os.path.join(cwd, 'resources')))
+
+
+@contextlib.contextmanager
+def _chdir(path: str):
+    previous = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
 
 
 class TestBuildHasNoLockRetry(unittest.TestCase):
