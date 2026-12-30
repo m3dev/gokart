@@ -54,7 +54,7 @@ How to use
 
         $ export GOKART_REDIS_PASSWORD=...
 
-    ``timeout`` is the number of seconds after which a lock is released without extension (180 by default). With Redis, a ``timeout`` of 10 seconds or less raises ``ValueError``, because the lock would expire before the next heartbeat (every 10 seconds) extends it.
+    ``timeout`` is the number of seconds after which a lock is released without extension (180 by default). With Redis, a ``timeout`` of 10 seconds or less raises ``ValueError`` when a task with ``should_lock_run=True`` is created (tasks without it are not checked), because the lock would expire before the next heartbeat (every 10 seconds) extends it.
 
     The ``redis_host``, ``redis_port`` and ``redis_timeout`` parameters of gokart.TaskOnKart were removed in gokart 2.0.0 (`#685 <https://github.com/m3dev/gokart/issues/685>`_).
     Use ``url`` and ``timeout`` of ``[gokart_lock]`` instead; on the command line, ``--redis-host=localhost --redis-port=6379`` becomes ``--gokart-lock-url=redis://localhost:6379``.
