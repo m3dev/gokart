@@ -10,6 +10,7 @@ import luigi
 import luigi.format
 from luigi.format import TextFormat
 
+from gokart._gcs import is_temporary_download
 from gokart._optional_dependency import import_optional_dependency
 from gokart.file_processor.base import FileProcessor
 from gokart.object_storage import ObjectStorage
@@ -40,6 +41,9 @@ def _to_dataframe(obj: Any) -> pl.DataFrame:
 def _load_from_path_or_bytes(file: Any, *, lazy: bool, scan: Callable[[Any], pl.LazyFrame], read: Callable[[Any], pl.DataFrame]) -> pl.DataFrame | pl.LazyFrame:
     # an S3 stream (ReadableS3File) has no local path that polars can scan, so it is read into memory first
     if ObjectStorage.is_buffered_reader(file):
+        # Read temporary GCS downloads eagerly before the target removes them.
+        if lazy and is_temporary_download(file):
+            return read(file.name).lazy()
         return scan(file.name) if lazy else read(file.name)
     df = read(BytesIO(file.read()))
     return df.lazy() if lazy else df
@@ -64,10 +68,11 @@ class CsvFileProcessorPolars(FileProcessor):
         try:
             # scan_csv/read_csv only support 'utf8' and 'utf8-lossy'
             encoding: _CsvEncoding = 'utf8' if self._encoding in ('utf-8', 'utf8') else 'utf8-lossy'
-            if self._lazy:
-                # scan_csv requires a file path, not a file object
+            if self._lazy and ObjectStorage.is_buffered_reader(file) and not is_temporary_download(file):
                 return pl.scan_csv(file.name, separator=self._sep, encoding=encoding)
-            return pl.read_csv(file, separator=self._sep, encoding=encoding)
+            # Remote readers may not have a persistent local path to scan later.
+            df = pl.read_csv(file, separator=self._sep, encoding=encoding)
+            return df.lazy() if self._lazy else df
         except Exception as e:
             # Handle empty data gracefully
             if 'empty' in str(e).lower() or 'no data' in str(e).lower():

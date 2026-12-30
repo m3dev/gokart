@@ -61,9 +61,18 @@ def test_parse_rejects(text):
         ByteSizeParameter().parse(text)
 
 
-def test_parse_takes_an_int_as_bytes():
+@pytest.mark.parametrize('parameter', [ByteSizeParameter(), OptionalByteSizeParameter()])
+@pytest.mark.parametrize('value', [0, 1024])
+def test_parse_takes_an_int_as_bytes(parameter, value):
     # a TOML luigi config hands over `size = 1024` as an int, not a str
-    assert ByteSizeParameter().parse(1024) == 1024  # type: ignore[arg-type]
+    assert parameter.parse(value) == value
+
+
+@pytest.mark.parametrize('parameter', [ByteSizeParameter(), OptionalByteSizeParameter()])
+@pytest.mark.parametrize('value', [-1, True, False])
+def test_parse_rejects_invalid_toml_values(parameter, value):
+    with pytest.raises(luigi.parameter.ParameterException):
+        parameter.parse(value)
 
 
 def test_serialize_round_trips_as_bytes():
@@ -76,6 +85,7 @@ def test_serialize_round_trips_as_bytes():
 def test_optional_is_none_by_default_and_for_an_empty_string():
     assert _ByteSizeTask().optional_size is None
     assert OptionalByteSizeParameter().parse('') is None
+    assert OptionalByteSizeParameter().parse(None) is None
     assert OptionalByteSizeParameter().parse('10MB') == 10 * 1000**2
 
 
