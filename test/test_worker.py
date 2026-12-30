@@ -1,3 +1,4 @@
+import contextlib
 import os
 import sys
 import threading
@@ -290,7 +291,8 @@ class TestWorkerRunLock:
             external.release()
             assert worker.run()
 
-    def test_native_interrupt(self, redis_server: fakeredis.FakeServer) -> None:
+    @pytest.mark.parametrize('denied', [None, PermissionError, psutil.AccessDenied])
+    def test_native_interrupt(self, redis_server: fakeredis.FakeServer, monkeypatch: pytest.MonkeyPatch, denied) -> None:
         task = _ForkingTask(random_id=uuid.uuid4().hex, should_lock_run=True)
         client = fakeredis.FakeRedis(server=redis_server)
         pid = child = None
@@ -304,12 +306,25 @@ class TestWorkerRunLock:
                 time.sleep(0.01)
             child = psutil.Process(int(Path('grandchild').read_text()))
             assert client.exists(_run_lock_key(task))
+            if denied is not None:
+                killpg = os.killpg
+
+                def signal_group(group: int, sig: int) -> None:
+                    if not sig:
+                        raise denied()
+                    killpg(group, sig)
+
+                monkeypatch.setattr(os, 'killpg', signal_group)
             raise KeyboardInterrupt
         assert pid is not None and child is not None
         with pytest.raises(ChildProcessError):
             os.waitpid(pid, os.WNOHANG)
-        assert not child.is_running() or child.status() == psutil.STATUS_ZOMBIE
-        assert not client.exists(_run_lock_key(task))
+        deadline = time.monotonic() + 3
+        with contextlib.suppress(psutil.NoSuchProcess):
+            while child.status() != psutil.STATUS_ZOMBIE:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        assert bool(client.exists(_run_lock_key(task))) == (denied is not None)
 
     @pytest.fixture(autouse=True)
     def _redis_lock_url(self, lock_config: Callable[..., None]) -> None:

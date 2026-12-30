@@ -190,6 +190,10 @@ be visible across processes. Parallel native builds reject dynamic yields and
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native', workers=4)
 
+Each task incurs the cost of a fork, so ``workers=1`` can be faster for short tasks.
+If the parent is killed before it can clean up, workers and their descendants
+may keep running in separate process groups.
+
 Passing ``scheduler="incremental"`` to ``gokart.build`` emits a ``DeprecationWarning``.
 This option is scheduled for removal in v3.0.0. For single-worker local builds
 that meet the requirements below, replace ``scheduler="incremental"`` with
