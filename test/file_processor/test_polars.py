@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +12,7 @@ from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -33,31 +33,93 @@ except ImportError:
 
 
 @pytest.mark.skipif(not _has_polars, reason='polars not installed')
-class TestCsvFileProcessorWithPolars:
-    """Tests for CsvFileProcessor with polars support"""
+@pytest.mark.parametrize('extension', ['csv', 'parquet', 'feather'])
+@pytest.mark.parametrize('mode', ['polars', 'polars-lazy'])
+class TestPolarsSources:
+    @pytest.fixture
+    def source(self, tmp_path, extension, mode):
+        df = pl.DataFrame({'a': [1], 'b': ['café']})
+        path = tmp_path / f'data.{extension}'
+        if extension == 'csv':
+            df.write_csv(path)
+            processor = CsvFileProcessor(dataframe_type=mode)
+        elif extension == 'parquet':
+            df.write_parquet(path)
+            processor = ParquetFileProcessor(dataframe_type=mode)
+        else:
+            df.write_ipc(path)
+            processor = FeatherFileProcessor(store_index_in_feather=False, dataframe_type=mode)
+        return path, processor, df
 
-    @pytest.mark.parametrize('mode', ['polars', 'polars-lazy'])
-    def test_load_s3_stream(self, mode):
-        from botocore.response import StreamingBody
-        from luigi.contrib.s3 import ReadableS3File
-        from polars.testing import assert_frame_equal
-
-        class S3Object:
-            def get(self):
-                data = b'a,b\n1,2\n'
-                return {'Body': StreamingBody(BytesIO(data), len(data))}
-
-        processor = CsvFileProcessor(dataframe_type=mode)
-        with processor.format().pipe_reader(ReadableS3File(S3Object())) as file:
-            loaded = processor.load(file)
-
-        assert file.closed
+    def assert_loaded(self, loaded, mode, expected):
         if mode == 'polars-lazy':
             assert isinstance(loaded, pl.LazyFrame)
             loaded = loaded.collect()
         assert isinstance(loaded, pl.DataFrame)
-        assert_frame_equal(loaded, pl.DataFrame({'a': [1], 'b': [2]}))
+        assert loaded.equals(expected)
 
+    def test_local_file(self, source, extension, mode, monkeypatch):
+        path, processor, df = source
+        name = {'csv': 'scan_csv', 'parquet': 'scan_parquet', 'feather': 'scan_ipc'}[extension]
+        scan = Mock(wraps=getattr(pl, name))
+        monkeypatch.setattr(pl, name, scan)
+        with LocalTarget(str(path), format=processor.format()).open('r') as file:
+            loaded = processor.load(file)
+
+        if mode == 'polars-lazy':
+            assert scan.call_args.args[0] == str(path)
+        self.assert_loaded(loaded, mode, df)
+
+    def test_s3_stream(self, source, extension, mode):
+        from botocore.response import StreamingBody
+        from luigi.contrib.s3 import ReadableS3File
+
+        path, processor, df = source
+        data = path.read_bytes()
+        if extension == 'csv':
+            processor = CsvFileProcessor(encoding='latin-1', dataframe_type=mode)
+            data = data.decode().encode('latin-1')
+
+        s3_object = Mock()
+        s3_object.get.return_value = {'Body': StreamingBody(BytesIO(data), len(data))}
+        with processor.format().pipe_reader(ReadableS3File(s3_object)) as file:
+            loaded = processor.load(file)
+
+        assert file.closed
+        self.assert_loaded(loaded, mode, df)
+
+    def test_gcs_download(self, source, extension, mode, monkeypatch):
+        pytest.importorskip('google.cloud.storage')
+        from gokart.gcs_config import GCSConfig
+
+        path, processor, df = source
+        downloads = []
+
+        def download_to_file(file):
+            downloads.append(Path(file.name))
+            file.write(path.read_bytes())
+
+        client = Mock()
+        client.bucket.return_value.blob.return_value.download_to_file.side_effect = download_to_file
+        GCSConfig()._storage_client = (os.getpid(), client)
+
+        name = {'csv': 'read_csv', 'parquet': 'read_parquet', 'feather': 'read_ipc'}[extension]
+        read = Mock(wraps=getattr(pl, name))
+        monkeypatch.setattr(pl, name, read)
+
+        target = make_target(f'gs://test-bucket/data.{extension}', processor=processor)
+        loaded = target.load()
+
+        assert downloads and all(not path.exists() for path in downloads)
+        if extension == 'csv':
+            assert read.call_args.args[0].name == str(downloads[0])
+        else:
+            read.assert_called_once_with(str(downloads[0]))
+        self.assert_loaded(loaded, mode, df)
+
+
+@pytest.mark.skipif(not _has_polars, reason='polars not installed')
+class TestCsvFileProcessorWithPolars:
     def test_dump_polars_dataframe(self):
         """Test dumping a polars DataFrame"""
         df = pl.DataFrame({'a': [1, 2, 3], 'b': [4, 5, 6]})
@@ -548,51 +610,6 @@ class TestLazyFrameSupport:
 
             assert isinstance(loaded, pl.LazyFrame)
             assert loaded.collect().equals(df)
-
-    @pytest.mark.parametrize('extension', ['csv', 'parquet', 'feather'])
-    def test_gcs_lazy_load_survives_download_cleanup(self, tmp_path, monkeypatch, extension):
-        pytest.importorskip('google.cloud.storage')
-        from gokart._gcs import GCSClient
-
-        df = pl.DataFrame({'a': [1, 2], 'b': [3, 4]})
-        source = tmp_path / f'data.{extension}'
-        if extension == 'csv':
-            df.write_csv(source)
-            processor = CsvFileProcessor(dataframe_type='polars-lazy')
-        elif extension == 'parquet':
-            df.write_parquet(source)
-            processor = ParquetFileProcessor(dataframe_type='polars-lazy')
-        else:
-            df.write_ipc(source)
-            processor = FeatherFileProcessor(store_index_in_feather=False, dataframe_type='polars-lazy')
-
-        downloads = []
-
-        def download_to_filename(self, path, filename):
-            shutil.copyfile(source, filename)
-            downloads.append(Path(filename))
-
-        monkeypatch.setattr(GCSClient, '_download_to_filename', download_to_filename)
-
-        read_sources = []
-        if extension != 'csv':
-            reader_name = 'read_parquet' if extension == 'parquet' else 'read_ipc'
-            original_read = getattr(pl, reader_name)
-
-            def read_from_path(source, *args, **kwargs):
-                read_sources.append(source)
-                return original_read(source, *args, **kwargs)
-
-            monkeypatch.setattr(pl, reader_name, read_from_path)
-
-        target = make_target(f'gs://test-bucket/data.{extension}', processor=processor)
-        loaded = target.load()
-
-        assert downloads and all(not path.exists() for path in downloads)
-        if extension != 'csv':
-            assert read_sources == [str(downloads[0])]
-        assert isinstance(loaded, pl.LazyFrame)
-        assert loaded.collect().equals(df)
 
     def test_csv_dump_lazyframe(self):
         """Test dumping a LazyFrame to CSV"""
