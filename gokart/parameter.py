@@ -57,7 +57,7 @@ class TaskInstanceParameter(luigi.Parameter[TASK_ON_KART_TYPE], Generic[TASK_ON_
 
     @staticmethod
     def _recursive(param_dict: dict[str, Any]) -> Any:
-        params = param_dict['params']
+        params = dict(param_dict['params'])
         task_cls = cast('type[TaskOnKart[Any]]', cast(Any, task_register.Register).get_task_cls(param_dict['type']))
         for key, value in cast(list[tuple[str, luigi.Parameter[Any]]], task_cls.get_params()):
             if key in params:
@@ -208,11 +208,11 @@ class ByteSizeParameter(luigi.Parameter[int]):
     Units are case-insensitive and may be separated from the number by spaces. The number must be a non-negative integer.
     """
 
-    def parse(self, x: str) -> int:
+    def parse(self, x: str | int) -> int:
         # a TOML luigi config hands over a bare number as an int, as luigi.IntParameter accepts
-        if isinstance(x, int) and not isinstance(x, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+        if isinstance(x, int) and not isinstance(x, bool) and x >= 0:
             return x
-        match = _BYTE_SIZE_PATTERN.fullmatch(x)
+        match = _BYTE_SIZE_PATTERN.fullmatch(x) if isinstance(x, str) else None
         if match is None:
             # a bare M / K / G is rejected since it is unclear whether it means MB or MiB
             raise luigi.parameter.ParameterException(
@@ -225,7 +225,12 @@ class ByteSizeParameter(luigi.Parameter[int]):
         return str(x)
 
 
-class OptionalByteSizeParameter(luigi.parameter.OptionalParameterMixin[int], ByteSizeParameter):  # type: ignore[misc]
+class OptionalByteSizeParameter(luigi.parameter.OptionalParameterMixin[int], ByteSizeParameter):
     """ByteSizeParameter that also takes ``None``, which an empty string parses to."""
 
     expected_type = int
+
+    def parse(self, x: str | int | None) -> int | None:  # pyright: ignore[reportIncompatibleMethodOverride]
+        if x is None or x == '':
+            return None
+        return ByteSizeParameter.parse(self, x)

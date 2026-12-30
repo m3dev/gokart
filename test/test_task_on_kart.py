@@ -4,6 +4,7 @@ import importlib.metadata
 import os
 import pathlib
 import pickle
+import sys
 import tempfile
 import unittest
 import warnings
@@ -797,34 +798,22 @@ class TaskTest(unittest.TestCase):
     def test_get_module_versions_contains_imported_modules(self):
         module_versions = _DummyTask()._get_module_versions().split('\n')
 
-        self.assertIn(f'pandas=={pd.__version__}', module_versions)
+        self.assertIn(f'luigi=={luigi.__version__}', module_versions)
 
-    def test_get_module_versions_records_loaded_pandas_without_distribution_metadata(self):
-        # e.g. a vendored pandas: it can be imported, but importlib.metadata does not know it.
-        def _version(name: str) -> str:
-            if name == 'pandas':
-                raise importlib.metadata.PackageNotFoundError(name)
-            return original_version(name)
+    def test_get_module_versions_omits_pandas_imported_by_caller(self):
+        self.assertIs(sys.modules['pandas'], pd)
+        module_versions = _DummyTask()._get_module_versions().split('\n')
 
-        original_version = importlib.metadata.version
-        with patch('importlib.metadata.version', side_effect=_version):
+        self.assertFalse(any(line.startswith('pandas==') for line in module_versions))
+
+    def test_get_module_versions_omits_unloaded_pandas(self):
+        with patch.dict(sys.modules), patch('importlib.metadata.version', wraps=importlib.metadata.version) as version:
+            sys.modules.pop('pandas')
             module_versions = _DummyTask()._get_module_versions().split('\n')
 
-        self.assertIn(f'pandas=={pd.__version__}', module_versions)
-
-    def test_get_module_versions_prefers_loaded_pandas_over_distribution_metadata(self):
-        # e.g. a pandas source checkout on PYTHONPATH shadows the installed distribution: the loaded one is what the task uses.
-        with patch('importlib.metadata.version', return_value='0.0.0-shadowed'):
-            module_versions = _DummyTask()._get_module_versions().split('\n')
-
-        self.assertIn(f'pandas=={pd.__version__}', module_versions)
-
-    def test_get_module_versions_records_pandas_without_importing_it(self):
-        # pandas is imported lazily, so it may not be imported yet when the module versions are dumped at the start of a task.
-        with patch.dict('sys.modules', {'pandas': None}):
-            module_versions = _DummyTask()._get_module_versions().split('\n')
-
-        self.assertIn(f'pandas=={pd.__version__}', module_versions)
+            self.assertNotIn('pandas', sys.modules)
+            self.assertFalse(any(line.startswith('pandas==') for line in module_versions))
+            version.assert_not_called()
 
     @pytest.mark.usefixtures('_redis_lock_url')
     def test_should_lock_run_does_not_override_run(self):
