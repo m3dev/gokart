@@ -134,8 +134,13 @@ Please refer to :func:`~gokart.task.TaskOnKart.make_target` and described later 
     Please refer to :doc:`tutorial` section.
 
 .. note::
-    When using `.feather`, index will be converted to column at saving and restored to index at loading.
-    If you don't prefere saving index, set `store_index_in_feather=False` parameter at `gokart.target.make_target()`.
+    Feather targets save the pandas index as a column and restore it on load.
+    To omit the index, pass ``store_index_in_feather=False`` to ``gokart.target.make_target()``.
+
+    Loading a timezone-aware index now preserves its original timezone, even for existing files.
+    Earlier versions returned naive UTC timestamps. If you used ``df.index = df.index.tz_localize('UTC')``
+    after loading, remove that workaround to keep the original timezone or use
+    ``df.index = df.index.tz_convert('UTC')`` to convert the aware index to UTC.
 
 .. note::
     When you set `serialized_task_definition_check=True`, the task will rerun when you modify the scripts of the task.
