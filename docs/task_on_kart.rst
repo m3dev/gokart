@@ -271,7 +271,7 @@ For instance, an example implementation could be as follows:
             any_process(data)
 
 
-Usage is the same as `TaskOnKart.generator`.
+Usage is the same as :func:`~gokart.task.TaskOnKart.load`, except that it returns a generator.
 `load_generator` reads the divided file into iterations.
 It's effective when can't read all data to memory, because `load_generator` doesn't load all files at once.
 
@@ -291,15 +291,17 @@ The :func:`~gokart.task.TaskOnKart.make_model_target` method is used to dump for
             # please use 'zip'.
             return self.make_model_target(
                 'model.zip',
-                save_function=gensim.model.Word2Vec.save,
-                load_function=gensim.model.Word2Vec.load)
+                save_function=gensim.models.Word2Vec.save,
+                load_function=gensim.models.Word2Vec.load)
 
         def run(self):
             # -- train word2vec ---
             word2vec = train_word2vec()
             self.dump(word2vec)
 
-It is dumped and zipped with ``gensim.model.Word2Vec.save``.
+It is dumped and zipped with ``gensim.models.Word2Vec.save``.
+
+The extension of the file name must be ``.zip``; ``make_model_target`` raises ``ValueError`` for any other extension.
 
 Please refer to :func:`~gokart.task.TaskOnKart.make_model_target`.
 
