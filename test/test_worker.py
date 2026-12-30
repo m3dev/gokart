@@ -265,7 +265,31 @@ class _ForkingTask(_RunLockTask):
         time.sleep(5)
 
 
+class _WaitForPeer(_RunLockTask):
+    def _run(self):
+        if self.random_id == 'locked':
+            Path('ready').touch()
+            return
+        deadline = time.monotonic() + 2
+        while not Path('ready').exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+
 class TestWorkerRunLock:
+    def test_native_retries_lock_while_peer_runs(self, redis_server: fakeredis.FakeServer) -> None:
+        locked = _WaitForPeer(random_id='locked', should_lock_run=True, fixed_priority=1.0)
+        peer = _WaitForPeer(random_id='peer')
+        external = _hold_run_lock(redis_server, locked)
+        with Worker(scheduler=NativeScheduler(), worker_processes=2, config=_fast_retry_config()) as worker:
+            assert worker.add(locked)
+            assert worker.add(peer)
+            assert worker._get_work().task_id == locked.task_id
+            worker._run_task(locked.task_id)
+            assert worker._run_lock_waiters
+            external.release()
+            assert worker.run()
+
     def test_native_interrupt(self, redis_server: fakeredis.FakeServer) -> None:
         task = _ForkingTask(random_id=uuid.uuid4().hex, should_lock_run=True)
         client = fakeredis.FakeRedis(server=redis_server)

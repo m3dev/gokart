@@ -46,12 +46,14 @@ class Branch(gokart.TaskOnKart[str]):
             raise ValueError(lambda: None)
         if self.name.startswith('exit'):
             os._exit(int(self.name[-1]))
-        if self.name == 'fork':
+        if self.name in ('fork', 'fork_fail'):
             pid = os.fork()
             if pid == 0:
                 time.sleep(4)
                 os._exit(0)
             Path('grandchild').write_text(str(pid))
+            if self.name == 'fork_fail':
+                raise RuntimeError('failed after fork')
             os._exit(0)
         self.dump(self.name)
         self.record('end')
@@ -91,6 +93,17 @@ def test_failure(name, child, error):
     assert 'blocked' not in Path('events').read_text()
 
 
+class InterruptedSuccess(Branch):
+    def on_success(self) -> Any:
+        raise KeyboardInterrupt
+
+
+def test_abnormal_exit_overrides_success():
+    with pytest.raises(GokartBuildError) as exc:
+        build_parallel(InterruptedSuccess(name='interrupted'))
+    assert exc.value.status == luigi.LuigiStatusCode.FAILED
+
+
 class InvalidResult(Branch):
     def on_success(self) -> Any:
         return lambda: None
@@ -104,10 +117,11 @@ def test_no_result(task):
     assert_reaped(int(Path('events').read_text().split()[2]))
 
 
-def test_inherited_writer():
+@pytest.mark.parametrize('name', ['fork', 'fork_fail'])
+def test_grandchild_after_failure(name):
     start = time.monotonic()
     with pytest.raises(GokartBuildError):
-        build_parallel(Branch(name='fork'))
+        build_parallel(Branch(name=name))
     assert time.monotonic() - start < 3
     pid = int(Path('grandchild').read_text())
     with contextlib.suppress(psutil.NoSuchProcess):

@@ -1432,20 +1432,31 @@ class Worker:
             self._run_lock_heartbeat.remove(self._run_locks.pop(task_id))
 
     def _get_native_result(self) -> _TaskResult:
-        while all(process.is_alive() for process in self._running_tasks.values()):
-            # A forked descendant may also hold the process sentinel open.
-            wait([p.sentinel for p in self._running_tasks.values()], timeout=0.1)
-        task_id, process = next((key, p) for key, p in self._running_tasks.items() if not p.is_alive())
-        process.join()
-        with self._native_results.pop(task_id) as output:
-            output.seek(0)
-            try:
-                return cast(_TaskResult, pickle.load(output))
-            except (EOFError, pickle.UnpicklingError):
-                self._stop_native_task(task_id, process)
-                message = f'Task {task_id} exited without a result (exit code {process.exitcode})'
-                _trigger_event(process.task, Event.PROCESS_FAILURE, process.task, message)
-                return task_id, FAILED, message, [], [], None
+        # A forked descendant may hold the process sentinel open after the task exits.
+        timeout = 0.1
+        if self._run_lock_waiters and len(self._running_tasks) < self.worker_processes:
+            retry_at = min(waiter.retry_at for waiter in self._run_lock_waiters.values())
+            timeout = min(timeout, max(0, retry_at - time.time()))
+        wait([p.sentinel for p in self._running_tasks.values()], timeout=timeout)
+        for task_id, process in self._running_tasks.items():
+            if process.is_alive():
+                continue
+            process.join()
+            with self._native_results.pop(task_id) as output:
+                output.seek(0)
+                try:
+                    result = cast(_TaskResult, pickle.load(output))
+                except (EOFError, pickle.UnpicklingError):
+                    result = None
+            if result is not None and result[1] == DONE and process.exitcode == 0:
+                return result
+            self._stop_native_task(task_id, process)
+            if result is not None and result[1] == FAILED:
+                return result
+            message = f'Task {task_id} exited without a valid result (exit code {process.exitcode})'
+            _trigger_event(process.task, Event.PROCESS_FAILURE, process.task, message)
+            return task_id, FAILED, message, [], [], None
+        raise Queue.Empty
 
     def _get_task_result(self) -> tuple[Any, ...]:
         if self._native_results:
