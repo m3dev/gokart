@@ -34,6 +34,8 @@ Above config file (``config.ini``) must be read before ``gokart.run()`` as the f
         gokart.add_config('./conf/config.ini')
         gokart.run()
 
+``gokart.add_config`` raises ``FileNotFoundError`` if the config file does not exist, so make sure the path is correct.
+
 
 It can also be loaded from environment variable as the following code:
 
@@ -65,7 +67,14 @@ Inherit parameter from other task
 
 Parameter values can be inherited from other task using ``@inherits_config_params`` decorator.
 
+``inherits_config_params`` is not exported from the top-level ``gokart`` package, so import it from ``gokart.config_params``.
+
 .. code:: python
+
+    import luigi
+
+    import gokart
+    from gokart.config_params import inherits_config_params
 
     class MasterConfig(luigi.Config):
         param: luigi.Parameter = luigi.Parameter()

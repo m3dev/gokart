@@ -243,10 +243,11 @@ Add new parameter on dependent tasks like following:
         version: luigi.IntParameter = luigi.IntParameter(default=1)
 
         def run(self):
-            self.dump('sample output version {self.version}')
+            self.dump(f'sample output version {self.version}')
 
 
-In both cases, all tasks will be rerun.
+In the first case, only the tasks that have ``rerun=True`` are rerun, which is why ``rerun=True`` is set on each of ``Main``, ``StringToSplit`` and ``Sample`` above.
+In the second case, the tasks whose hash value changes (``Sample`` and the tasks that depend on it) are rerun, because their output files do not exist yet.
 The difference is hash value given to output files.
 The reurn parameter has no effect on the hash value.
 So it will be rerun with the same hash value.
