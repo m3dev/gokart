@@ -181,6 +181,11 @@ let gokart manage task state, dispatch and build status in memory.
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native')
 
+Passing ``scheduler="incremental"`` to ``gokart.build`` emits a ``DeprecationWarning``.
+This option is scheduled for removal in v3.0.0. For single-worker local builds
+that meet the requirements below, replace ``scheduler="incremental"`` with
+``scheduler="native"``. Otherwise, use ``scheduler="luigi"`` or omit the option.
+
 Tasks still use Luigi parameters, targets and events. The native worker registers yielded
 task instances directly without looking up their classes in Luigi's registry or
 reconstructing them from string parameters. This preserves instance state and
