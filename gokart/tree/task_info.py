@@ -68,7 +68,8 @@ def dump_task_info_table(task: TaskOnKart[Any], task_info_dump_path: str, ignore
         Root task.
     - task_info_dump_path: str
         Output target file path. Path destination can be `local`, `S3`, or `GCS`.
-        File extension can be any type that gokart file processor accepts, including `csv`, `pickle`, or `txt`.
+        The table is a pandas DataFrame, so use an extension whose file processor can write a DataFrame, e.g. `.csv` or `.pkl`.
+        An extension without a registered file processor (e.g. `.pickle`) raises ValueError, and some processors (e.g. `.png`) cannot write a DataFrame.
         See `TaskOnKart.make_target module <https://gokart.readthedocs.io/en/latest/task_on_kart.html#taskonkart-make-target>` for details.
     - ignore_task_names: list[str] | None
         List of task names to ignore.
