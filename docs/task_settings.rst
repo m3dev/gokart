@@ -131,7 +131,7 @@ Example: Suppose we have a straight line pipeline composed of TaskA, TaskB and T
 
 In the first two cases, TaskC is already complete, so TaskB and TaskA are never checked. To rerun a task in the middle of a pipeline, set ``rerun=True`` on every task from the endpoint down to it, or use an arbitrary parameter as described below.
 
-If the outputs of a task are removed and the task is rerun, a task that depends on it is not rerun as long as its own outputs exist. For example, ``TaskB(rerun=True)`` with ``TaskC(strict_check=True)`` reruns only TaskB, because TaskC's outputs still exist after TaskB finishes. This is due to the way intermediate files are handled. ``rerun`` parameter is ``significant=False``, it does not affect the hash value. It is very important to understand this difference.
+Rerunning a task does not by itself rerun the tasks that depend on it. A dependent task is rerun only if it is itself incomplete when it is checked. For example, ``TaskB(rerun=True)`` with ``TaskC(strict_check=True)`` reruns only TaskB, because TaskC's outputs still exist after TaskB finishes. With ``TaskC(modification_time_check=True)`` instead, both TaskB and TaskC are rerun, because TaskB's new output is newer than TaskC's output. This is due to the way intermediate files are handled. ``rerun`` parameter is ``significant=False``, it does not affect the hash value. It is very important to understand this difference.
 
 
 If you want to change the parameter of TaskA and rerun TaskB and TaskC, recommend adding an arbitrary parameter.
@@ -141,7 +141,7 @@ If you want to change the parameter of TaskA and rerun TaskB and TaskC, recommen
     class TaskA(gokart.TaskOnKart):
         version: luigi.IntParameter = luigi.IntParameter(default=1)
 
-If the hash value of TaskA will change, the dependent tasks (in this case, TaskB and TaskC) will rerun, because their output files with the new hash value do not exist yet.
+If the hash value of TaskA will change, the dependent tasks (in this case, TaskB and TaskC) will rerun if the outputs for the new hash value do not already exist. If you change ``version`` back to a value that was run before, its cached outputs are reused and nothing is rerun.
 
 
 Check modification times
