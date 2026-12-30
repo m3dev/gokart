@@ -181,9 +181,12 @@ let gokart manage task state, dispatch and build status in memory.
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native')
 
-Tasks still use Luigi parameters, targets and events. The native worker keeps yielded
-tasks in process, so they work with the default ``reset_register=True``. A task restarts
-after an incomplete yield. Make the code before each yield safe to repeat.
+Tasks still use Luigi parameters, targets and events. The native worker registers yielded
+task instances directly without looking up their classes in Luigi's registry or
+reconstructing them from string parameters. This preserves instance state and
+works with the default ``reset_register=True``. Parameters still need to serialize
+for task IDs and registration. A task restarts after an incomplete yield. Make the
+code before each yield safe to repeat.
 
 Like ``"incremental"``, native scheduling propagates priority to dependencies,
 raises ``ValueError`` for cycles and fails a task if its inputs disappear before execution.
@@ -191,6 +194,15 @@ A repeated incomplete yield at the same position with the same task IDs fails af
 ``max_reschedules`` extra attempts. Independent branches can still finish.
 Failures raise ``GokartBuildError`` with a status and collected run exceptions.
 Native errors omit the Luigi execution summary.
+
+Within a native build, registering the same task ID again after a run failure
+(``FAILED``) or scheduling failure (``UNKNOWN``) does not retry it. A parent blocked
+by a failed child stays pending and emits no ``FAILURE`` event. If only the child
+fails and it is a ``TaskOnKart``, ``raised_exceptions`` contains only its exception.
+
+If ``disabled=True`` on the root or a dependency prevents the root from running
+and there are no failures or missing external inputs, the build raises
+``GokartBuildError`` with status ``NOT_RUN`` and an empty ``raised_exceptions``.
 
 Native builds accept ``workers=1``, ``assistant=False``, ``parallel_scheduling=False``
 and ``parallel_scheduling_processes=0`` as environment options. Other environment

@@ -43,6 +43,7 @@ class NativeScheduler(LocalDispatch):
             task.workers.add(worker)
         elif kwargs['runnable'] is False and task.status != RUNNING:
             task.workers.discard(worker)
+        # get_work clears the previous dependencies, so a yield supplies the entire next set.
         task.deps = set(kwargs.get('deps') or kwargs.get('new_deps') or ())
         self._update_priority(task, kwargs.get('priority', task.priority), worker)
 

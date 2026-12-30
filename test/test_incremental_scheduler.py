@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 from typing import Any
 
 import luigi
@@ -62,6 +63,45 @@ def test_failure_blocks_only_dependents(options, root, expected):
         gokart.build(Node(name=root), reset_register=False, **options)
     assert error.value.status == luigi.LuigiStatusCode.FAILED
     assert _runs == expected
+
+
+class Disabled(Node):
+    disabled = True
+
+
+class NeedsDisabled(Node):
+    def requires(self):
+        return Disabled(name='child')
+
+
+@pytest.mark.parametrize('root_type', [Disabled, NeedsDisabled])
+def test_native_disabled_task_prevents_root_from_running(root_type):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(root_type(name='parent'), scheduler='native', reset_register=False)
+    assert error.value.status == luigi.LuigiStatusCode.NOT_RUN
+    assert error.value.raised_exceptions == {}
+    assert _runs == []
+
+
+def test_native_only_failed_child_emits_failure():
+    failures = []
+
+    @Node.event_handler(luigi.Event.FAILURE)
+    def on_failure(task, exception):
+        failures.append((task.make_unique_id(), exception))
+
+    try:
+        with pytest.raises(GokartBuildError) as error:
+            gokart.build(Node(name='blocked'), scheduler='native', reset_register=False)
+    finally:
+        Node.remove_event_handler(luigi.Event.FAILURE, on_failure)
+
+    child_id = Node(name='fail').make_unique_id()
+    assert len(failures) == 1
+    assert failures[0][0] == child_id
+    assert isinstance(failures[0][1], RuntimeError)
+    assert error.value.raised_exceptions == {child_id: [failures[0][1]]}
 
 
 class Resource(Node):
@@ -421,6 +461,25 @@ def test_replaced_dependency_cannot_block_or_reopen_parent():
     scheduler.add_task(worker='worker', task_id='child', deps=['leaf'])
     scheduler.add_task(worker='worker', task_id='leaf')
     assert scheduler.get_work(worker='worker')['task_id'] == 'leaf'
+
+
+class YieldedChild(Node):
+    payload = 'original'
+
+    def run(self):
+        self.dump(self.payload)
+
+
+class YieldsInstance(Node):
+    def run(self):
+        child = copy(YieldedChild(name='child'))
+        child.payload = 'yielded'
+        target = yield child
+        self.dump(target.load())
+
+
+def test_native_runs_the_yielded_instance():
+    assert gokart.build(YieldsInstance(name='parent'), scheduler='native', reset_register=False) == 'yielded'
 
 
 class Nested(Node):

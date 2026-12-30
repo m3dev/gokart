@@ -12,7 +12,7 @@ from gokart.scheduler.protocol import WorkReply
 
 
 class LocalDispatch:
-    name = 'incremental'
+    name: str
 
     def __init__(self) -> None:
         self._ready: list[tuple[float, float, str]] = []
@@ -118,15 +118,19 @@ class LocalDispatch:
 
 
 class IncrementalScheduler(LocalDispatch, Scheduler):
+    name = 'incremental'
+
     def __init__(self) -> None:
         LocalDispatch.__init__(self)
+        # A yielded task whose output disappeared must be able to leave DONE immediately.
         cast(Any, Scheduler).__init__(self, record_task_history=False, stable_done_cooldown_secs=0)
 
     def _lookup(self, task_id: str) -> Any:
         return cast(Any, self)._state.get_task(task_id)
 
     def _store(self, *args: Any, **kwargs: Any) -> None:
-        cast(Any, super()).add_task(*args, **kwargs)
+        # Priority propagation relies on Luigi creating dependency records in _state before calling _update_priority.
+        cast(Any, Scheduler).add_task(self, *args, **kwargs)
 
     def add_task(self, *args: Any, **kwargs: Any) -> None:
         self._update(*args, **kwargs)
