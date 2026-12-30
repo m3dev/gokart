@@ -185,6 +185,14 @@ def _validate_native_options(env_params: dict[str, Any]) -> None:
         raise ValueError('The native scheduler does not support a remote scheduler')
 
 
+def _warn_incremental_deprecation() -> None:
+    warnings.warn(
+        'scheduler="incremental" is deprecated and scheduled for removal in v3.0.0. Use scheduler="native" for supported single-worker local builds.',
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 @overload
 def build(
     task: TaskOnKart[T],
@@ -234,11 +242,7 @@ def build(
     Parallel scheduling, batching, resources, retries, scheduler messages and worker timeouts are unsupported.
     """
     if scheduler == 'incremental':
-        warnings.warn(
-            'scheduler="incremental" is deprecated and scheduled for removal in v3.0.0. Use scheduler="native" for supported single-worker local builds.',
-            DeprecationWarning,
-            stacklevel=2,
-        )
+        _warn_incremental_deprecation()
     if scheduler == 'native':
         _validate_native_options(env_params)
     if reset_register:
