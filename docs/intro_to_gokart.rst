@@ -112,7 +112,7 @@ Gokart has ``run`` and ``build`` methods for running task. Each has a different 
 gokart.run
 ~~~~~~~~~~
 
-The :func:`~gokart.run` is running on shell.
+The :func:`~gokart.run.run` is running on shell.
 
 .. code:: python
 
