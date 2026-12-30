@@ -182,7 +182,8 @@ Every task has a parameter named :attr:`~gokart.task.TaskOnKart.fix_random_seed_
 
 ::
 
-    # //--- The output is as follows every time. ---
+    # //--- One possible result. The values are not guaranteed to be the same on every run or environment,
+    # //--- because other code (e.g. luigi's temporary file names) may also consume random numbers.
     # {'random': [75, 77, 2, 28, 65, 41, 61, 37, 55, 81],
     #  'numpy': [79, 86, 5, 22, 79, 98, 56, 40, 81, 37],
     #  'torch': [0.14460121095180511, -0.11649507284164429,

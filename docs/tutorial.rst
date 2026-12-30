@@ -246,7 +246,9 @@ Add new parameter on dependent tasks like following:
             self.dump(f'sample output version {self.version}')
 
 
-In the first case, only the tasks that have ``rerun=True`` are rerun, which is why ``rerun=True`` is set on each of ``Main``, ``StringToSplit`` and ``Sample`` above.
+``rerun=True`` forces a task to run when gokart checks whether it is complete.
+Only the tasks with ``rerun=True`` that are reached by that check are rerun, which is why it is set on each of ``Main``, ``StringToSplit`` and ``Sample`` above.
+Note that ``Main`` only defines ``requires()`` and never dumps its own output, so ``Main`` is always incomplete and runs every time, even without ``rerun=True``.
 In the second case, the tasks whose hash value changes (``Sample`` and the tasks that depend on it) are rerun, because their output files do not exist yet.
 The difference is hash value given to output files.
 The reurn parameter has no effect on the hash value.
