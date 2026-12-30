@@ -131,13 +131,39 @@ def test_group_is_signalled_before_reaping(monkeypatch):
     assert seen == [True]
 
 
-def test_reaped_leader_still_stops_grandchild(monkeypatch):
+def test_ready_peer_does_not_delay_reaped_leader():
+    task = Branch(name='fork')
+    peer = Branch(name='peer')
+    with Worker(scheduler=NativeScheduler(), worker_processes=2) as worker:
+        assert worker.add(task)
+        assert worker.add(peer)
+        for branch in (task, peer):
+            worker._run_task(branch.task_id)
+            worker._running_tasks[branch.task_id].join()
+        worker._handle_next_task()
+        assert task.task_id not in worker._running_tasks
+        worker._handle_next_task()
+
+
+@pytest.mark.parametrize('delayed', [False, True])
+def test_reaped_leader_still_stops_grandchild(monkeypatch, delayed):
     task = Branch(name='fork')
     with Worker(scheduler=NativeScheduler(), worker_processes=2) as worker:
         assert worker.add(task)
         worker._run_task(task.task_id)
         worker._running_tasks[task.task_id].join()
         child = psutil.Process(int(Path('grandchild').read_text()))
+        process_iter = psutil.process_iter
+        scans = 0
+
+        def members():
+            nonlocal scans
+            scans += 1
+            for member in process_iter():
+                if not delayed or scans > 1 or member.pid != child.pid:
+                    yield member
+
+        monkeypatch.setattr(psutil, 'process_iter', members)
         getpgid = os.getpgid
 
         def check_group(pid):

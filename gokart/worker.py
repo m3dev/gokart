@@ -1454,17 +1454,9 @@ class Worker:
             # An interrupt may arrive before the child creates its process group.
             process.kill()
             try:
-                if psutil.Process(pid).ppid() != os.getpid():
-                    raise psutil.NoSuchProcess(pid)
-                os.killpg(pid, signal.SIGKILL)
-            except psutil.NoSuchProcess:
-                # Starting a sibling can reap the leader. Never signal a recycled group ID.
-                members, _ = _native_group_members(pid)
-                if psutil.pid_exists(pid):
-                    return
-                for member in members:
-                    with contextlib.suppress(psutil.NoSuchProcess):
-                        member.kill()
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    if psutil.Process(pid).ppid() == os.getpid():
+                        os.killpg(pid, signal.SIGKILL)
             finally:
                 process.join()
             deadline = time.monotonic() + 1
@@ -1473,6 +1465,12 @@ class Worker:
                 members, verified = _native_group_members(pid)
                 if not members and verified:
                     return
+                # Starting a sibling can reap the leader. Only signal identified survivors after reaping.
+                if psutil.pid_exists(pid):
+                    return
+                for member in members:
+                    with contextlib.suppress(psutil.NoSuchProcess):
+                        member.kill()
                 time.sleep(0.01)
         except ProcessLookupError:
             return
@@ -1490,7 +1488,7 @@ class Worker:
             timeout = min(timeout, max(0, retry_at - time.time()))
         ready = wait([p.sentinel for p in self._running_tasks.values()], timeout=timeout)
         for task_id, process in self._running_tasks.items():
-            if process.sentinel not in ready and (ready or not _native_exited(process)):
+            if process.sentinel not in ready and not _native_exited(process):
                 continue
             with self._native_results[task_id] as output:
                 output.seek(0)
