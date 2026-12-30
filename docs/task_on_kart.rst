@@ -252,6 +252,29 @@ In the case that a task has 2 or more output, it is possible to specify output t
 
 Please refer to :func:`~gokart.task.TaskOnKart.dump`.
 
+Validating outputs before writing
+---------------------------------
+Define a validator in a shared module such as ``validators.py``.
+Import it in each process before starting its worker or calling ``gokart.build()``.
+Registration is process-local, so a separately started worker cannot rely on its parent's imports.
+
+.. code-block:: python
+
+    from typing import Any
+
+    import gokart
+
+    @gokart.before_dump(namespace='sales')
+    def check_sales(task: gokart.TaskOnKart[Any], value: object) -> None:
+        if isinstance(value, int) and value < 0:
+            raise ValueError('Negative sales count')
+
+Each resolved task namespace accepts one ``gokart.DumpValidator`` and matches exactly.
+Use ``None`` or ``''`` for tasks without a namespace.
+After the built-in checks, ``dump()`` calls the validator once per output value.
+Raising an exception prevents all writes in that call, including for a dictionary of targets.
+Supplementary logs skip validation.
+
 
 Advanced Features
 ---------------------

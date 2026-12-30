@@ -1,4 +1,5 @@
 __all__ = [
+    'DumpValidator',
     'ExplicitBoolParameter',
     'ListTaskInstanceParameter',
     'PandasTypeConfig',
@@ -8,6 +9,7 @@ __all__ = [
     'WorkerSchedulerFactory',
     'ZonedDateSecondParameter',
     'add_config',
+    'before_dump',
     'build',
     'delete_local_unnecessary_outputs',
     'make_task_info_as_tree_str',
@@ -27,7 +29,7 @@ from gokart.parameter import (
     ZonedDateSecondParameter,
 )
 from gokart.run import run
-from gokart.task import TaskOnKart
+from gokart.task import DumpValidator, TaskOnKart, before_dump
 from gokart.testing import test_run
 from gokart.tree.task_info import make_task_info_as_tree_str
 from gokart.utils import add_config

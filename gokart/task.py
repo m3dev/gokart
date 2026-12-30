@@ -9,10 +9,11 @@ import sys
 import types
 import warnings
 from collections.abc import Callable, Generator, Iterable, Sequence
+from contextvars import ContextVar
 from datetime import UTC
 from importlib import import_module
 from logging import getLogger
-from typing import Any, Generic, Self, TypeVar, cast, overload
+from typing import Any, Generic, Protocol, Self, TypeVar, cast, overload
 
 import luigi
 from luigi.parameter import ParameterVisibility
@@ -80,6 +81,27 @@ def _drop_marked(items: Any) -> Any:
             return _DROPPED
         return tuple(pruned) if isinstance(items, tuple) else pruned
     return items
+
+
+class DumpValidator(Protocol):
+    def __call__(self, task: TaskOnKart[Any], value: object, /) -> None: ...
+
+
+_V = TypeVar('_V', bound=DumpValidator)
+_dump_validators: dict[str, DumpValidator] = {}
+_log_dump: ContextVar[tuple[TaskOnKart[Any], TargetOnKart] | None] = ContextVar('_log_dump', default=None)
+
+
+def before_dump(*, namespace: str | None) -> Callable[[_V], _V]:
+    """Register one validator per resolved namespace in this process."""
+    key = '' if namespace is None else namespace
+
+    def register(validator: _V) -> _V:
+        if _dump_validators.setdefault(key, validator) is not validator:
+            raise ValueError(f'A dump validator is already registered for namespace {key!r}.')
+        return validator
+
+    return register
 
 
 _TASK_ON_KART_EVENT_HANDLERS: list[tuple[str, Callable[..., Any]]] = []
@@ -500,7 +522,16 @@ class TaskOnKart(luigi.Task, Generic[T]):
             self._check_dump_value(value)
         return items
 
-    def _dump_items(self, items: Iterable[tuple[object, TargetOnKart]], custom_labels: dict[str, Any] | None) -> None:
+    def _dump_items(self, items: Sequence[tuple[object, TargetOnKart]], custom_labels: dict[str, Any] | None) -> None:
+        if _dump_validators and items:
+            log = _log_dump.get()
+            if log is None or log[0] is not self or len(items) != 1 or log[1] is not items[0][1]:
+                namespace = self.get_task_namespace()
+                validator = _dump_validators.get('' if namespace is None else namespace)
+                if validator is not None:
+                    for value, _ in items:
+                        validator(self, value)
+
         task_params: dict[str, str] | None = None
         required_task_outputs: FlattenableItems[RequiredTaskOutput] | None = None
         for value, target in items:
@@ -622,6 +653,13 @@ class TaskOnKart(luigi.Task, Generic[T]):
         # WHY: in-memory outputs are meant to avoid I/O to the workspace, so the log files of such tasks are not dumped either.
         return self.should_dump_supplementary_log_files and not self._has_only_in_memory_outputs()
 
+    def _dump_log(self, value: object, target: TargetOnKart) -> None:
+        token = _log_dump.set((self, target))
+        try:
+            self.dump(value, target)
+        finally:
+            _log_dump.reset(token)
+
     def _get_task_log_target(self):
         return self.make_target(f'log/task_log/{type(self).__name__}.pkl')
 
@@ -637,7 +675,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def _dump_task_log(self):
         self.task_log['file_path'] = [target_path(target) for target in flatten(self.output())]
         if self._should_dump_supplementary_log_files():
-            self.dump(self.task_log, self._get_task_log_target())
+            self._dump_log(self.task_log, self._get_task_log_target())
 
     def _get_task_params_target(self):
         return self.make_target(f'log/task_params/{type(self).__name__}.pkl')
@@ -655,7 +693,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
             seed_methods = self.try_set_seed(list(self.fix_random_seed_methods), random_seed)
             # WHY: the seed is fixed even for a task with only in-memory outputs; only the log file is skipped.
             if not self._has_only_in_memory_outputs():
-                self.dump({'seed': random_seed, 'seed_methods': seed_methods}, self._get_random_seeds_target())
+                self._dump_log({'seed': random_seed, 'seed_methods': seed_methods}, self._get_random_seeds_target())
 
     def _get_random_seeds_target(self):
         return self.make_target(f'log/random_seed/{type(self).__name__}.pkl')
@@ -685,7 +723,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     @_event_handler(luigi.Event.START)
     def _dump_task_params(self):
         if self._should_dump_supplementary_log_files():
-            self.dump(self.to_str_params(only_significant=True), self._get_task_params_target())
+            self._dump_log(cast(dict[str, str], self.to_str_params(only_significant=True)), self._get_task_params_target())
 
     def _get_processing_time_target(self):
         return self.make_target(f'log/processing_time/{type(self).__name__}.pkl')
@@ -699,7 +737,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     @_event_handler(luigi.Event.PROCESSING_TIME)
     def _dump_processing_time(self, processing_time: float) -> None:
         if self._should_dump_supplementary_log_files():
-            self.dump(processing_time, self._get_processing_time_target())
+            self._dump_log(processing_time, self._get_processing_time_target())
 
     @classmethod
     def restore(cls, unique_id: str) -> Self:
@@ -713,7 +751,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     @_event_handler(luigi.Event.START)
     def _dump_module_versions(self):
         if self._should_dump_supplementary_log_files():
-            self.dump(self._get_module_versions(), self._get_module_versions_target())
+            self._dump_log(self._get_module_versions(), self._get_module_versions_target())
 
     def _get_module_versions_target(self):
         return self.make_target(f'log/module_versions/{type(self).__name__}.txt')
