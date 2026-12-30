@@ -11,7 +11,7 @@ Here we introduce `should_lock_run` feature to improve this inefficiency.
 
 Suppress run() of the same task with `should_lock_run`
 ------------------------------------------------------
-When `gokart.task.TaskOnKart.should_lock_run` is set to True, the gokart worker takes a run lock before it runs the task.
+When :attr:`~gokart.task.TaskOnKart.should_lock_run` is set to True, the gokart worker takes a run lock before it runs the task.
 If the same task is run()-ing by another worker, the task waits without failing, and other tasks that can be executed at that time are given priority.
 After the other worker releases the lock, the task is retried. If the other worker has already finished the task, it is skipped because its output exists.
 
@@ -102,7 +102,7 @@ Additional Option
 
 Skip completed tasks with `complete_check_at_run`
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-By setting `gokart.task.TaskOnKart.complete_check_at_run` to True, the existence of the cache can be rechecked at run() time.
+By setting :attr:`~gokart.task.TaskOnKart.complete_check_at_run` to True, the existence of the cache can be rechecked at run() time.
 
 The check is performed by the gokart worker (used by `gokart.build` and `gokart.run`) just before run(), when either `complete_check_at_run` of the task or `task_completion_check_at_run` of the `[gokart_worker]` config is True.
 Both default to True, so if the check takes too much time, set both to False to inactivate the check.
