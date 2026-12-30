@@ -190,6 +190,11 @@ be visible across processes. Parallel native builds reject dynamic yields and
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native', workers=4)
 
+Passing ``scheduler="incremental"`` to ``gokart.build`` emits a ``DeprecationWarning``.
+This option is scheduled for removal in v3.0.0. For single-worker local builds
+that meet the requirements below, replace ``scheduler="incremental"`` with
+``scheduler="native"``. Otherwise, use ``scheduler="luigi"`` or omit the option.
+
 Tasks still use Luigi parameters, targets and events. With one worker (the default),
 the native worker registers yielded
 task instances directly without looking up their classes in Luigi's registry or
