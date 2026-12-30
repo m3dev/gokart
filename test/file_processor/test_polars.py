@@ -101,7 +101,7 @@ class TestPolarsSources:
 
         client = Mock()
         client.bucket.return_value.blob.return_value.download_to_file.side_effect = download_to_file
-        GCSConfig()._storage_client = (os.getpid(), client)
+        monkeypatch.setattr(GCSConfig(), '_storage_client', (os.getpid(), client))
 
         name = {'csv': 'read_csv', 'parquet': 'read_parquet', 'feather': 'read_ipc'}[extension]
         read = Mock(wraps=getattr(pl, name))

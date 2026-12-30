@@ -1,7 +1,19 @@
+import ast
 import os
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from gokart.gcs_config import GCSConfig
+
+
+def test_no_direct_assignment_to_cached_storage_client():
+    for path in Path(__file__).parent.rglob('test_*.py'):
+        source = path.read_text(encoding='utf-8')
+        if '_storage_client' not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Attribute) and node.attr == '_storage_client' and isinstance(node.ctx, ast.Store):
+                raise AssertionError(f'{path}:{node.lineno}: use monkeypatch.setattr to restore the cached storage client')
 
 
 class TestGetStorageClient:
