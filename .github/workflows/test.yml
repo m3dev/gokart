@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   tests:
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 5
     strategy:
       max-parallel: 7
       matrix:
@@ -40,6 +45,7 @@ jobs:
   # This job installs the lowest version allowed by each direct dependency instead, on the oldest supported Python.
   tests-lowest-direct:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
     - uses: actions/checkout@v7.0.1
     - name: Set up the latest version of uv
