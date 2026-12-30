@@ -88,17 +88,18 @@ class DumpValidator(Protocol):
 
 
 _V = TypeVar('_V', bound=DumpValidator)
-_dump_validators: dict[str, DumpValidator] = {}
+_dump_validators: dict[str | types.EllipsisType, DumpValidator] = {}
 _log_dump: ContextVar[tuple[TaskOnKart[Any], TargetOnKart] | None] = ContextVar('_log_dump', default=None)
 
 
-def before_dump(*, namespace: str | None) -> Callable[[_V], _V]:
-    """Register one validator per resolved namespace in this process."""
+def before_dump(*, namespace: str | None | types.EllipsisType = ...) -> Callable[[_V], _V]:
+    """Register a validator for all tasks or one exact namespace in this process."""
     key = '' if namespace is None else namespace
 
     def register(validator: _V) -> _V:
         if _dump_validators.setdefault(key, validator) is not validator:
-            raise ValueError(f'A dump validator is already registered for namespace {key!r}.')
+            scope = 'all tasks' if key is ... else f'namespace {key!r}'
+            raise ValueError(f'A dump validator is already registered for {scope}.')
         return validator
 
     return register
@@ -527,10 +528,13 @@ class TaskOnKart(luigi.Task, Generic[T]):
             log = _log_dump.get()
             if log is None or log[0] is not self or len(items) != 1 or log[1] is not items[0][1]:
                 namespace = self.get_task_namespace()
-                validator = _dump_validators.get('' if namespace is None else namespace)
-                if validator is not None:
-                    for value, _ in items:
-                        validator(self, value)
+                global_validator = _dump_validators.get(...)
+                namespace_validator = _dump_validators.get('' if namespace is None else namespace)
+                for value, _ in items:
+                    if global_validator is not None:
+                        global_validator(self, value)
+                    if namespace_validator is not None:
+                        namespace_validator(self, value)
 
         task_params: dict[str, str] | None = None
         required_task_outputs: FlattenableItems[RequiredTaskOutput] | None = None

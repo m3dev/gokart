@@ -62,24 +62,37 @@ def test_failure_writes_nothing(kind):
     assert not list(Path.cwd().rglob('*.pkl'))
 
 
-def test_batch_checks_values_once_in_output_order_before_writing():
+@pytest.mark.parametrize('global_first', [True, False])
+@pytest.mark.parametrize('failure', ['global', 'sales'])
+def test_batch_checks_values_once_in_output_order_before_writing(global_first: bool, failure: str):
     seen = []
 
-    @gokart.before_dump(namespace='sales')
-    def check(task: gokart.TaskOnKart[Any], value: object) -> None:
-        seen.append((task, value))
-        if value == 2:
-            raise ValueError('second')
+    def check_all(task: gokart.TaskOnKart[Any], value: object) -> None:
+        seen.append(('global', task, value))
+        if value == 2 and failure == 'global':
+            raise ValueError('global')
+
+    def check_sales(task: gokart.TaskOnKart[Any], value: object) -> None:
+        seen.append(('sales', task, value))
+        if value == 2 and failure == 'sales':
+            raise ValueError('sales')
+
+    registrations = [(gokart.before_dump(), check_all), (gokart.before_dump(namespace='sales'), check_sales)]
+    for register, validator in registrations if global_first else reversed(registrations):
+        register(validator)
 
     pair = Pair()
     with pytest.raises(ValueError, match='keys'):
         pair.dump({'a': 1})
     assert not seen
     pair.calls = 0
-    with pytest.raises(ValueError, match='second'):
+    with pytest.raises(ValueError, match=failure):
         pair.dump({'b': 2, 'a': 1})
     assert pair.calls == 1
-    assert seen == [(pair, 1), (pair, 2)]
+    expected = [('global', pair, 1), ('sales', pair, 1), ('global', pair, 2)]
+    if failure == 'sales':
+        expected.append(('sales', pair, 2))
+    assert seen == expected
     assert not any(t.exists() for t in pair.output().values())
 
 
@@ -132,14 +145,39 @@ def test_implicit_namespace(automatic: bool):
         Implicit().dump(1)
 
 
+def test_global_and_namespace_registrations_are_independent():
+    seen = []
+
+    @gokart.before_dump()
+    def check(task: gokart.TaskOnKart[Any], value: object) -> None:
+        seen.append(value)
+
+    assert gokart.before_dump()(check) is check
+    with pytest.raises(ValueError):
+        gokart.before_dump()(reject)
+    gokart.before_dump(namespace='sales')(check)
+    Single().dump(1)
+    assert seen == [1, 1]
+
+
 def test_none_and_empty_share_registration():
     class Unnamed(gokart.TaskOnKart[int]):
         pass
 
+    seen = []
+
+    @gokart.before_dump()
+    def check(task: gokart.TaskOnKart[Any], value: object) -> None:
+        seen.append(value)
+
     gokart.before_dump(namespace=None)(reject)
     assert gokart.before_dump(namespace='')(reject) is reject
+    with pytest.raises(ValueError):
+        gokart.before_dump(namespace='')(check)
+    Single().dump(0)
     with pytest.raises(ValueError, match='rejected'):
         Unnamed().dump(1)
+    assert seen == [0, 1]
 
 
 def test_existing_checks_run_before_validator():
@@ -150,6 +188,7 @@ def test_existing_checks_run_before_validator():
         def type_dict(cls):
             return {'count': int}
 
+    gokart.before_dump()(reject)
     gokart.before_dump(namespace='sales')(reject)
     pair = Pair(fail_on_empty_dump=True)
     with pytest.raises(PandasTypeError):
@@ -173,6 +212,7 @@ def test_builds_keep_registration_and_log_dumps_still_reach_override(tmp_path: P
             dumps.append(obj)
             super().dump(obj, target, custom_labels)
 
+    @gokart.before_dump()
     @gokart.before_dump(namespace='sales')
     def check(task: gokart.TaskOnKart[Any], value: object) -> None:
         seen.append(value)
@@ -182,7 +222,7 @@ def test_builds_keep_registration_and_log_dumps_still_reach_override(tmp_path: P
         job = Job(workspace_directory=str(root), should_dump_supplementary_log_files=True)
         assert gokart.build(job) == 42
         assert {p.parent.name for p in (root / 'log').glob('*/*')} == {'module_versions', 'random_seed', 'task_params', 'processing_time', 'task_log'}
-    assert seen == [42, 42]
+    assert seen == [42, 42, 42, 42]
     assert len(dumps) == 12
 
 
@@ -211,8 +251,9 @@ class WriteSale(Single):
         self.dump(self.value)
 
 
-def test_parallel_worker_applies_parent_validator_before_saving():
-    @gokart.before_dump(namespace='sales')
+@pytest.mark.parametrize('options', [{}, {'namespace': 'sales'}])
+def test_parallel_worker_applies_parent_validator_before_saving(options: dict[str, str]):
+    @gokart.before_dump(**options)
     def validate(task: gokart.TaskOnKart[Any], value: object) -> None:
         if isinstance(value, int) and value < 0:
             raise ValueError('negative sale')

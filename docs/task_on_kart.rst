@@ -264,14 +264,21 @@ Registration is process-local, so a separately started worker cannot rely on its
 
     import gokart
 
+    @gokart.before_dump()
+    def check_all(task: gokart.TaskOnKart[Any], value: object) -> None:
+        if value is None:
+            raise ValueError('Missing output')
+
     @gokart.before_dump(namespace='sales')
     def check_sales(task: gokart.TaskOnKart[Any], value: object) -> None:
         if isinstance(value, int) and value < 0:
             raise ValueError('Negative sales count')
 
-Each resolved task namespace accepts one ``gokart.DumpValidator`` and matches exactly.
-Use ``None`` or ``''`` for tasks without a namespace.
-After the built-in checks, ``dump()`` calls the validator once per output value.
+Omit ``namespace`` to register a global ``gokart.DumpValidator`` for all tasks.
+An explicit namespace matches exactly. Use ``namespace=None`` or ``namespace=''`` for unnamed tasks only.
+You can register one global validator and one per namespace.
+After the built-in checks, ``dump()`` runs the global validator and then the matching
+namespace validator for each value, regardless of registration order.
 Raising an exception prevents all writes in that call, including for a dictionary of targets.
 Supplementary logs skip validation.
 
