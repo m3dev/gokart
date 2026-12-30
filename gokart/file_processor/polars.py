@@ -70,12 +70,14 @@ class CsvFileProcessorPolars(FileProcessor):
             encoding: _CsvEncoding = 'utf8' if self._encoding in ('utf-8', 'utf8') else 'utf8-lossy'
             stream = file.buffer if isinstance(file, TextWrapper) else file
             if not ObjectStorage.is_buffered_reader(stream):
+                # Buffer S3 streams because they cannot seek and have no local path to scan.
                 data = file.read()
-                file = data.encode('utf-8') if isinstance(data, str) else data
+                source = data.encode('utf-8') if isinstance(data, str) else data
             elif self._lazy and not is_temporary_download(file):
                 return pl.scan_csv(file.name, separator=self._sep, encoding=encoding)
-            # Remote readers may not have a persistent local path to scan later.
-            df = pl.read_csv(file, separator=self._sep, encoding=encoding)
+            else:
+                source = file
+            df = pl.read_csv(source, separator=self._sep, encoding=encoding)
             return df.lazy() if self._lazy else df
         except Exception as e:
             # Handle empty data gracefully
