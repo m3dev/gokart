@@ -150,9 +150,9 @@ class LocalTargetTest(unittest.TestCase):
         pd.testing.assert_frame_equal(loaded, obj)
 
     def test_save_and_load_feather_with_timezone_aware_index(self):
-        for name in [None, 'time']:
-            with self.subTest(name=name):
-                obj = pd.DataFrame({'a': [1, 2]}, index=pd.DatetimeIndex(['2026-01-01 09:00', '2026-01-02 09:00'], tz='Asia/Tokyo', name=name))
+        for name, tz in [(None, 'Asia/Tokyo'), ('time', 'Asia/Tokyo'), ('time', 'UTC')]:
+            with self.subTest(name=name, tz=tz):
+                obj = pd.DataFrame({'a': [1, 2]}, index=pd.DatetimeIndex(['2026-01-01 09:00', '2026-01-02 09:00'], tz=tz, name=name))
                 file_path = os.path.join(self.temporary_directory, 'test.feather')
 
                 target = make_target(file_path=file_path, unique_id=None)
