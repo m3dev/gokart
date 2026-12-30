@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import io
 import logging
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from logging import getLogger
@@ -19,6 +20,7 @@ from luigi.task import Task
 from gokart.in_memory.repository import in_memory_scope
 from gokart.pandas_type_config import PandasTypeConfig
 from gokart.scheduler.incremental import IncrementalScheduler
+from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, SchedulerProtocol
 from gokart.target import TargetOnKart
 from gokart.task import TaskOnKart
@@ -172,6 +174,25 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
             raise ValueError(f'Unsupported TaskDumpConfig: {task_dump_config}')
 
 
+def _validate_native_options(env_params: dict[str, Any]) -> None:
+    unsupported = env_params.keys() - {'workers', 'assistant', 'parallel_scheduling', 'parallel_scheduling_processes'}
+    if unsupported:
+        raise ValueError(f'Unsupported native scheduler options: {sorted(unsupported)}')
+    core = cast(Any, luigi).interface.core(**env_params)
+    if core.workers != 1 or core.assistant or core.parallel_scheduling or core.parallel_scheduling_processes:
+        raise ValueError('The native scheduler requires one local worker without parallel scheduling')
+    if core.scheduler_url or core.scheduler_host != 'localhost' or core.scheduler_port != 8082:
+        raise ValueError('The native scheduler does not support a remote scheduler')
+
+
+def _warn_incremental_deprecation() -> None:
+    warnings.warn(
+        'scheduler="incremental" is deprecated and scheduled for removal in v3.0.0. Use scheduler="native" for supported single-worker local builds.',
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 @overload
 def build(
     task: TaskOnKart[T],
@@ -180,7 +201,7 @@ def build(
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     *,
-    scheduler: Literal['luigi', 'incremental'] = 'luigi',
+    scheduler: Literal['luigi', 'incremental', 'native'] = 'luigi',
     **env_params: Any,
 ) -> T: ...
 
@@ -193,7 +214,7 @@ def build(
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     *,
-    scheduler: Literal['luigi', 'incremental'] = 'luigi',
+    scheduler: Literal['luigi', 'incremental', 'native'] = 'luigi',
     **env_params: Any,
 ) -> None: ...
 
@@ -205,20 +226,25 @@ def build(
     log_level: int = logging.ERROR,
     task_dump_config: TaskDumpConfig = TaskDumpConfig(),
     *,
-    scheduler: Literal['luigi', 'incremental'] = 'luigi',
+    scheduler: Literal['luigi', 'incremental', 'native'] = 'luigi',
     **env_params: Any,
 ) -> T | None:
     """
     Run gokart task for local interpreter.
     Sharing the most of its parameters with luigi.build (see https://luigi.readthedocs.io/en/stable/api/luigi.html?highlight=build#luigi.build)
 
-    Use ``gokart.build(task, scheduler="incremental")`` for static or yielded dependencies with one local worker.
+    Use ``scheduler="native"`` to run one local gokart worker with in-process task state and direct yields.
+    ``scheduler="incremental"`` is deprecated and scheduled for removal in v3.0.0. Use ``"native"`` where supported.
     Use ``reset_register=False`` to keep yielded task classes registered for Luigi's task loader.
     Tasks restart after incomplete yields. Repeating the same incomplete dependencies at the same yield
     more than ``max_reschedules`` extra times fails the yielding task. Cycles raise ValueError.
     Unlike Luigi, a task with missing dependencies at run time fails without rescheduling.
     Parallel scheduling, batching, resources, retries, scheduler messages and worker timeouts are unsupported.
     """
+    if scheduler == 'incremental':
+        _warn_incremental_deprecation()
+    if scheduler == 'native':
+        _validate_native_options(env_params)
     if reset_register:
         _reset_register()
     # WHY: in-memory outputs live only for this build, so a second build never sees the previous build's results.
@@ -245,6 +271,16 @@ def build(
                 when_failure(task, exception)
 
         try:
+            if scheduler == 'native':
+                local = NativeScheduler()
+                with Worker(scheduler=local, worker_processes=1) as worker:
+                    worker.add(task)
+                    worker.run()
+                status = local.result(task.task_id)
+                if status != LuigiStatusCode.SUCCESS:
+                    raise GokartBuildError(f'{task.task_id} did not complete ({status.name})', raised_exceptions, status)
+                return _get_output(task) if return_value else None
+
             result = cast(Any, luigi).build(
                 [task],
                 worker_scheduler_factory=WorkerSchedulerFactory(on_child_process_failure=when_child_process_failure, scheduler=scheduler),

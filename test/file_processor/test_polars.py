@@ -10,6 +10,7 @@ import tempfile
 import textwrap
 import warnings
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,28 @@ except ImportError:
 @pytest.mark.skipif(not _has_polars, reason='polars not installed')
 class TestCsvFileProcessorWithPolars:
     """Tests for CsvFileProcessor with polars support"""
+
+    @pytest.mark.parametrize('mode', ['polars', 'polars-lazy'])
+    def test_load_s3_stream(self, mode):
+        from botocore.response import StreamingBody
+        from luigi.contrib.s3 import ReadableS3File
+        from polars.testing import assert_frame_equal
+
+        class S3Object:
+            def get(self):
+                data = b'a,b\n1,2\n'
+                return {'Body': StreamingBody(BytesIO(data), len(data))}
+
+        processor = CsvFileProcessor(dataframe_type=mode)
+        with processor.format().pipe_reader(ReadableS3File(S3Object())) as file:
+            loaded = processor.load(file)
+
+        assert file.closed
+        if mode == 'polars-lazy':
+            assert isinstance(loaded, pl.LazyFrame)
+            loaded = loaded.collect()
+        assert isinstance(loaded, pl.DataFrame)
+        assert_frame_equal(loaded, pl.DataFrame({'a': [1], 'b': [2]}))
 
     def test_dump_polars_dataframe(self):
         """Test dumping a polars DataFrame"""

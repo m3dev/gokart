@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import importlib.metadata
 import inspect
 import os
 import random
@@ -722,22 +721,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def _get_module_versions(self) -> str:
         module_versions: list[str] = []
         top_level_module_names = {v.__name__.split('.')[0] for v in globals().values() if isinstance(v, types.ModuleType)}
-        # WHY: pandas was always recorded while this module imported it. It is imported lazily now, so when it is not loaded yet, its version
-        # is read from the package metadata, which records it whenever pandas is installed, without importing it.
-        top_level_module_names.add('pandas')
         for x in sorted(name for name in top_level_module_names if '_' not in name):
-            if x == 'pandas':
-                # The loaded module comes first: it is the pandas the task actually uses, even when another pandas shadows the installed
-                # distribution (e.g. a source checkout on PYTHONPATH, or a vendored pandas without metadata), and it needs no sys.path scan.
-                pandas_version: str | None = getattr(sys.modules.get('pandas'), '__version__', None)
-                if pandas_version is None:
-                    try:
-                        pandas_version = importlib.metadata.version('pandas')
-                    except importlib.metadata.PackageNotFoundError:
-                        pass
-                if pandas_version is not None:
-                    module_versions.append(f'pandas=={pandas_version}')
-                continue
             module = import_module(x)
             if '__version__' in dir(module):
                 if isinstance(module.__version__, str):

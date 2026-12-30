@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import warnings
+from copy import copy
 from typing import Any
 
 import luigi
 import pytest
+from luigi.task import externalize
+from luigi.task_register import Register
 
 import gokart
 from gokart.build import GokartBuildError, WorkerSchedulerFactory
@@ -44,7 +48,20 @@ class Node(gokart.TaskOnKart[str]):
             self.dump(self.name)
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+def test_incremental_deprecation():
+    with pytest.warns(DeprecationWarning, match=r'incremental.*v3\.0\.0.*native') as caught:
+        assert gokart.build(Node(name='leaf'), scheduler='incremental', reset_register=False) == 'leaf'
+    assert caught[0].filename == __file__
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'luigi'}, {'scheduler': 'native'}])
+def test_other_schedulers_do_not_warn(options):
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', DeprecationWarning)
+        assert gokart.build(Node(name='leaf'), reset_register=False, **options) == 'leaf'
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 def test_static_dag(options):
     _runs.clear()
     Node(name='cached').dump('cached')
@@ -52,7 +69,7 @@ def test_static_dag(options):
     assert _runs == ['shared', 'middle', 'high', 'other', 'low', 'root']
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 @pytest.mark.parametrize(('root', 'expected'), [('failed_root', ['other', 'fail']), ('early_failure', ['fail_first', 'other'])])
 def test_failure_blocks_only_dependents(options, root, expected):
     _runs.clear()
@@ -60,6 +77,45 @@ def test_failure_blocks_only_dependents(options, root, expected):
         gokart.build(Node(name=root), reset_register=False, **options)
     assert error.value.status == luigi.LuigiStatusCode.FAILED
     assert _runs == expected
+
+
+class Disabled(Node):
+    disabled = True
+
+
+class NeedsDisabled(Node):
+    def requires(self):
+        return Disabled(name='child')
+
+
+@pytest.mark.parametrize('root_type', [Disabled, NeedsDisabled])
+def test_native_disabled_task_prevents_root_from_running(root_type):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(root_type(name='parent'), scheduler='native', reset_register=False)
+    assert error.value.status == luigi.LuigiStatusCode.NOT_RUN
+    assert error.value.raised_exceptions == {}
+    assert _runs == []
+
+
+def test_native_only_failed_child_emits_failure():
+    failures = []
+
+    @Node.event_handler(luigi.Event.FAILURE)
+    def on_failure(task, exception):
+        failures.append((task.make_unique_id(), exception))
+
+    try:
+        with pytest.raises(GokartBuildError) as error:
+            gokart.build(Node(name='blocked'), scheduler='native', reset_register=False)
+    finally:
+        Node.remove_event_handler(luigi.Event.FAILURE, on_failure)
+
+    child_id = Node(name='fail').make_unique_id()
+    assert len(failures) == 1
+    assert failures[0][0] == child_id
+    assert isinstance(failures[0][1], RuntimeError)
+    assert error.value.raised_exceptions == {child_id: [failures[0][1]]}
 
 
 class Resource(Node):
@@ -72,22 +128,24 @@ class Batched(Node):
 
 
 @pytest.mark.parametrize('task_type', [Resource, Batched])
-def test_unsupported_task(task_type):
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_unsupported_task(scheduler, task_type):
     _runs.clear()
-    with pytest.raises(ValueError, match='incremental'):
-        gokart.build(task_type(name='root'), scheduler='incremental', reset_register=False)
+    with pytest.raises(ValueError, match=scheduler):
+        gokart.build(task_type(name='root'), scheduler=scheduler, reset_register=False)
     assert not _runs
 
 
 @pytest.mark.parametrize('options', [{'workers': 2}, {'workers': 0}, {'assistant': True}, {'parallel_scheduling': True, 'parallel_scheduling_processes': 1}])
-def test_unsupported_options(options):
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_unsupported_options(scheduler, options):
     _runs.clear()
-    with pytest.raises(ValueError, match='incremental'):
-        gokart.build(Node(name='root'), scheduler='incremental', reset_register=False, **options)
+    with pytest.raises(ValueError, match=scheduler):
+        gokart.build(Node(name='root'), scheduler=scheduler, reset_register=False, **options)
     assert not _runs
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 def test_completed_root(options):
     _runs.clear()
     root = Node(name='root')
@@ -109,7 +167,7 @@ class NeedsExternal(gokart.TaskOnKart[str]):
         _runs.append('external')
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 def test_missing_external(options):
     _runs.clear()
     with pytest.raises(GokartBuildError) as error:
@@ -118,10 +176,11 @@ def test_missing_external(options):
     assert not _runs
 
 
-def test_cycle_rejected_before_running():
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_cycle_rejected_before_running(scheduler):
     _runs.clear()
     with pytest.raises(ValueError, match='cycle'):
-        gokart.build(Node(name='cycle'), scheduler='incremental', reset_register=False)
+        gokart.build(Node(name='cycle'), scheduler=scheduler, reset_register=False)
     assert not _runs
 
 
@@ -131,10 +190,11 @@ class Retry(Node):
         return 2
 
 
-def test_retry_policy_rejected():
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_retry_policy_rejected(scheduler):
     _runs.clear()
-    with pytest.raises(ValueError, match='incremental'):
-        gokart.build(Retry(name='retry'), scheduler='incremental', reset_register=False)
+    with pytest.raises(ValueError, match=scheduler):
+        gokart.build(Retry(name='retry'), scheduler=scheduler, reset_register=False)
     assert not _runs
 
 
@@ -153,16 +213,18 @@ def test_reject_shared_scheduler():
 
 
 @pytest.mark.parametrize('option', ['force_multiprocessing', 'keep_alive', 'retry_external_tasks'])
-def test_worker_config(luigi_config, option):
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_worker_config(scheduler, luigi_config, option):
     luigi_config.set('gokart_worker', option, 'true')
-    with pytest.raises(ValueError, match='incremental'):
-        gokart.build(Node(name='root'), scheduler='incremental', reset_register=False)
+    with pytest.raises(ValueError, match=scheduler):
+        gokart.build(Node(name='root'), scheduler=scheduler, reset_register=False)
 
 
-def test_missing_output_does_not_reschedule_or_abort_independent_tasks():
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_missing_output_does_not_reschedule_or_abort_independent_tasks(scheduler):
     _runs.clear()
     with pytest.raises(GokartBuildError) as error:
-        gokart.build(Node(name='incomplete_root'), scheduler='incremental', reset_register=False)
+        gokart.build(Node(name='incomplete_root'), scheduler=scheduler, reset_register=False)
     assert error.value.status == luigi.LuigiStatusCode.FAILED
     assert _runs == ['no_output', 'other']
 
@@ -209,7 +271,7 @@ class DynamicRoot(Node):
         return [Dynamic(name='single'), Dynamic(name='second')]
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 @pytest.mark.parametrize(
     ('name', 'result', 'order'),
     [
@@ -226,7 +288,7 @@ def test_yield(options, name, result, order):
     assert _runs == order
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 @pytest.mark.parametrize(
     ('name', 'order'),
     [
@@ -240,7 +302,7 @@ def test_yield_shared_and_queued(options, name, order):
     assert _runs == order
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 def test_yield_failure(options):
     _runs.clear()
     with pytest.raises(GokartBuildError) as error:
@@ -268,7 +330,7 @@ class RepeatedYield(Node):
         self.dump(target.load())
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 def test_recompute_same_id_at_later_yields(luigi_config, options):
     luigi_config.set('scheduler', 'stable_done_cooldown_secs', '0')
     _runs.clear()
@@ -277,18 +339,20 @@ def test_recompute_same_id_at_later_yields(luigi_config, options):
     assert _runs.count('parent') == 4
 
 
-def test_recompute_same_id_after_invalidation_at_first_yield():
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_recompute_same_id_after_invalidation_at_first_yield(scheduler):
     _runs.clear()
-    assert gokart.build(RepeatedYield(name='refresh_first'), scheduler='incremental', reset_register=False) == 'child'
+    assert gokart.build(RepeatedYield(name='refresh_first'), scheduler=scheduler, reset_register=False) == 'child'
     assert _runs.count('child') == 3
 
 
 @pytest.mark.parametrize('limit', [0, 1])
-def test_stalled_yield_fails_parent_and_continues_independent_branch(luigi_config, limit):
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_stalled_yield_fails_parent_and_continues_independent_branch(scheduler, luigi_config, limit):
     luigi_config.set('gokart_worker', 'max_reschedules', str(limit))
     _runs.clear()
     with pytest.raises(GokartBuildError) as error:
-        gokart.build(DynamicRoot(name='stalled_root'), scheduler='incremental', reset_register=False)
+        gokart.build(DynamicRoot(name='stalled_root'), scheduler=scheduler, reset_register=False)
     assert error.value.status == luigi.LuigiStatusCode.FAILED
     failures = error.value.raised_exceptions[Dynamic(name='stalled').make_unique_id()]
     assert len(failures) == 1
@@ -299,10 +363,11 @@ def test_stalled_yield_fails_parent_and_continues_independent_branch(luigi_confi
 
 
 @pytest.mark.parametrize('name', ['loop', 'mutual'])
-def test_invalid_yield_stops(name):
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_invalid_yield_stops(scheduler, name):
     _runs.clear()
     with pytest.raises(ValueError, match='cycle'):
-        gokart.build(Dynamic(name=name), scheduler='incremental', reset_register=False)
+        gokart.build(Dynamic(name=name), scheduler=scheduler, reset_register=False)
     assert _runs.count(name) <= 2
 
 
@@ -329,7 +394,7 @@ class RefreshRoot(Node):
         self.dump(target.load())
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 @pytest.mark.parametrize(('name', 'expected'), [('direct', 'refreshable'), ('via_child', 'indirect')])
 def test_recheck_completed_dependency(luigi_config, options, name, expected):
     luigi_config.set('scheduler', 'stable_done_cooldown_secs', '0')
@@ -381,7 +446,7 @@ class ExternalRoot(Node):
         return [Consumer(name='consumer'), Publisher(name='publisher')]
 
 
-@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}])
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])
 def test_yield_rechecks_external_input(options):
     _runs.clear()
     assert gokart.build(ExternalRoot(name='external_root'), reset_register=False, **options) == 'external_root'
@@ -410,3 +475,156 @@ def test_replaced_dependency_cannot_block_or_reopen_parent():
     scheduler.add_task(worker='worker', task_id='child', deps=['leaf'])
     scheduler.add_task(worker='worker', task_id='leaf')
     assert scheduler.get_work(worker='worker')['task_id'] == 'leaf'
+
+
+class YieldedChild(Node):
+    payload = 'original'
+
+    def run(self):
+        self.dump(self.payload)
+
+
+class YieldsInstance(Node):
+    def run(self):
+        child = copy(YieldedChild(name='child'))
+        child.payload = 'yielded'
+        target = yield child
+        self.dump(target.load())
+
+
+def test_native_runs_the_yielded_instance():
+    assert gokart.build(YieldsInstance(name='parent'), scheduler='native', reset_register=False) == 'yielded'
+
+
+class Nested(Node):
+    def run(self):
+        target = yield Dynamic(name='sequence')
+        self.dump(target.load())
+
+
+def test_native_nested_yield():
+    registered = Register._reg
+    try:
+        assert gokart.build(Nested(name='nested'), scheduler='native') == 'first_itemsecond_item'
+    finally:
+        Register._reg = registered
+
+
+@pytest.mark.parametrize('option', ['workers', 'assistant', 'parallel_scheduling'])
+def test_native_core_config(luigi_config, option):
+    luigi_config.set('core', option, '2' if option == 'workers' else 'true')
+    with pytest.raises(ValueError, match='native'):
+        gokart.build(Node(name='root'), scheduler='native', reset_register=False)
+
+
+@pytest.mark.parametrize('options', [{'scheduler_url': 'remote'}, {'local_scheduler': False}, {'parallel_scheduling_processes': 2}, {'unknown': True}])
+def test_native_rejects_unused_options(options):
+    with pytest.raises(ValueError, match='native'):
+        gokart.build(Node(name='unused'), scheduler='native', reset_register=False, **options)
+
+
+@pytest.mark.parametrize(('option', 'value'), [('cache_task_completion', 'true'), ('task_limit', '1'), ('timeout', '1'), ('task_process_context', 'context')])
+def test_native_rejects_worker_options(luigi_config, option, value):
+    luigi_config.set('gokart_worker', option, value)
+    with pytest.raises(ValueError, match='native'):
+        gokart.build(Node(name='unused'), scheduler='native', reset_register=False)
+
+
+def test_native_rejects_remote_config(luigi_config):
+    luigi_config.set('core', 'scheduler_url', 'remote')
+    with pytest.raises(ValueError, match='native'):
+        gokart.build(Node(name='unused'), scheduler='native', reset_register=False)
+
+
+class BrokenCheck(Node):
+    def complete(self):
+        raise RuntimeError('cannot check')
+
+
+class MixedFailure(Node):
+    def requires(self):
+        return [BrokenCheck(name='broken'), Node(name='fail'), Node(name='other')]
+
+
+@pytest.mark.parametrize(('root', 'status'), [(BrokenCheck(name='broken'), 'SCHEDULING_FAILED'), (MixedFailure(name='mixed'), 'FAILED_AND_SCHEDULING_FAILED')])
+def test_native_scheduling_failure(root, status):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(root, scheduler='native', reset_register=False)
+    assert error.value.status is not None and error.value.status.name == status
+    if isinstance(root, MixedFailure):
+        assert sorted(_runs) == ['fail', 'other']
+        assert isinstance(error.value.raised_exceptions[Node(name='fail').make_unique_id()][0], RuntimeError)
+    else:
+        assert not error.value.raised_exceptions
+
+
+def test_native_cleanup():
+    def handlers():
+        return set(gokart.TaskOnKart._event_callbacks.get(gokart.TaskOnKart, {}).get(luigi.Event.FAILURE, set()))
+
+    before = handlers()
+    assert gokart.build(Node(name='first'), scheduler='native', workers=1, return_value=False, reset_register=False) is None
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(Node(name='fail'), scheduler='native', reset_register=False)
+    with pytest.raises(ValueError, match='cycle'):
+        gokart.build(Node(name='cycle'), scheduler='native', reset_register=False)
+    with pytest.raises(ValueError, match='native'):
+        gokart.build(Node(name='other'), scheduler='native', reset_register=False, workers=2)
+    assert handlers() == before
+    assert gokart.build(Node(name='last'), scheduler='native', reset_register=False) == 'last'
+    assert len(error.value.raised_exceptions[Node(name='fail').make_unique_id()]) == 1
+
+
+class NegativePriority(Node):
+    @property
+    def priority(self):
+        return {'parent': -3, 'later': -2, 'earlier': -1}[self.name]
+
+    def requires(self):
+        return [NegativePriority(name='later'), NegativePriority(name='earlier')] if self.name == 'parent' else []
+
+
+@pytest.mark.parametrize('scheduler', ['incremental', 'native'])
+def test_negative_priority(scheduler):
+    _runs.clear()
+    gokart.build(NegativePriority(name='parent'), scheduler=scheduler, reset_register=False)
+    assert _runs == ['earlier', 'later', 'parent']
+
+
+class Producer(Node):
+    @property
+    def priority(self):
+        return 10 if self.name == 'write_then_fail' else 0
+
+    def run(self):
+        self.dump('output')
+        raise RuntimeError('failed after writing')
+
+
+class ExternalConsumer(Node):
+    @property
+    def priority(self):
+        return 5
+
+    def run(self):
+        yield [externalize(Producer(name=self.name)), Node(name='new')]
+        self.dump('consumed')
+
+
+class ExternalizedRoot(Node):
+    def requires(self):
+        return [Producer(name=self.name), ExternalConsumer(name=self.name)]
+
+
+@pytest.mark.parametrize(('name', 'expected'), [('write_then_fail', luigi.LuigiStatusCode.FAILED), ('queued', luigi.LuigiStatusCode.MISSING_EXT)])
+def test_native_externalized_producer(name, expected):
+    _runs.clear()
+    with pytest.raises(GokartBuildError) as error:
+        gokart.build(ExternalizedRoot(name=name), scheduler='native', reset_register=False)
+    assert error.value.status == expected
+    assert name not in _runs
+    if name == 'write_then_fail':
+        assert str(error.value.raised_exceptions[Producer(name=name).make_unique_id()][0]) == 'failed after writing'
+    else:
+        assert not error.value.raised_exceptions

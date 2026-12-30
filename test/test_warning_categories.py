@@ -20,7 +20,9 @@ _HIDDEN_CATEGORIES = frozenset({'DeprecationWarning', 'PendingDeprecationWarning
 _DEPRECATED_MODULES = frozenset({'warnings', 'typing_extensions'})
 
 # (path relative to gokart/, qualified name of the enclosing function) -> why it may use a hidden category
-_ALLOWED: dict[tuple[str, str], str] = {}
+_ALLOWED: dict[tuple[str, str], str] = {
+    ('build.py', '_warn_incremental_deprecation'): 'The scheduler RFC specifies DeprecationWarning for explicit incremental builds.',
+}
 
 
 def _name(node: ast.expr) -> str | None:
