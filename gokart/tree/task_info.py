@@ -26,6 +26,7 @@ def make_task_info_as_tree_str(task: TaskOnKart[Any], details: bool = False, abb
         Whether or not to simplify tasks information that has already appeared.
     - ignore_task_names: list[str] | None
         List of task names to ignore.
+
     Returns
     -------
     - tree_info : str
@@ -43,6 +44,7 @@ def make_task_info_as_table(task: TaskOnKart[Any], ignore_task_names: list[str] 
         Root task.
     - ignore_task_names: list[str] | None
         List of task names to ignore.
+
     Returns
     -------
     - task_info_table : pandas.DataFrame
@@ -70,6 +72,7 @@ def dump_task_info_table(task: TaskOnKart[Any], task_info_dump_path: str, ignore
         See `TaskOnKart.make_target module <https://gokart.readthedocs.io/en/latest/task_on_kart.html#taskonkart-make-target>` for details.
     - ignore_task_names: list[str] | None
         List of task names to ignore.
+
     Returns
     -------
     None
@@ -96,6 +99,7 @@ def dump_task_info_tree(task: TaskOnKart[Any], task_info_dump_path: str, ignore_
         List of task names to ignore.
     - use_unique_id: bool = True
         Whether to use unique id to dump target file. Default is True.
+
     Returns
     -------
     None
