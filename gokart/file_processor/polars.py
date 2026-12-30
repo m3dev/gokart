@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import luigi
 import luigi.format
-from luigi.format import TextFormat
+from luigi.format import TextFormat, TextWrapper
 
 from gokart._gcs import is_temporary_download
 from gokart._optional_dependency import import_optional_dependency
@@ -68,10 +68,16 @@ class CsvFileProcessorPolars(FileProcessor):
         try:
             # scan_csv/read_csv only support 'utf8' and 'utf8-lossy'
             encoding: _CsvEncoding = 'utf8' if self._encoding in ('utf-8', 'utf8') else 'utf8-lossy'
-            if self._lazy and ObjectStorage.is_buffered_reader(file) and not is_temporary_download(file):
+            stream = file.buffer if isinstance(file, TextWrapper) else file
+            if not ObjectStorage.is_buffered_reader(stream):
+                # Buffer S3 streams because they cannot seek and have no local path to scan.
+                data = file.read()
+                source = data.encode('utf-8') if isinstance(data, str) else data
+            elif self._lazy and not is_temporary_download(file):
                 return pl.scan_csv(file.name, separator=self._sep, encoding=encoding)
-            # Remote readers may not have a persistent local path to scan later.
-            df = pl.read_csv(file, separator=self._sep, encoding=encoding)
+            else:
+                source = file
+            df = pl.read_csv(source, separator=self._sep, encoding=encoding)
             return df.lazy() if self._lazy else df
         except Exception as e:
             # Handle empty data gracefully
