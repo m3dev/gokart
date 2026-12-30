@@ -241,6 +241,83 @@ class ProcessTaskInfoTest(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(cwd, 'resources')))
 
 
+class _NonPersistentByDefaultTask(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def make_target(self, relative_file_path=None, use_unique_id=True, processor=None, persist=False):
+        return super().make_target(relative_file_path, use_unique_id=use_unique_id, processor=processor, persist=persist)
+
+    def output(self):
+        return self.make_target('non_persistent.pkl')
+
+    def run(self):
+        self.dump('done')
+
+
+class _DumpPathCollidingTask(gokart.TaskOnKart[str]):
+    """Its default-style output lives exactly where the dump of its own task info would be written."""
+
+    task_namespace = __name__
+    suffix = 'pkl'
+
+    def output(self):
+        return self.make_target(f'log/task_info/{type(self).__name__}.{self.suffix}', persist=True)
+
+    def run(self):
+        self.dump('expected')
+
+
+class _DumpTxtPathCollidingTask(_DumpPathCollidingTask):
+    suffix = 'txt'
+
+
+class ProcessTaskInfoDumpSafetyTest(unittest.TestCase):
+    def test_dump_does_not_use_in_memory_target_when_make_target_defaults_to_non_persistent(self):
+        for mode in (TaskDumpMode.TREE, TaskDumpMode.TABLE):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as workspace:
+                task = _NonPersistentByDefaultTask(workspace_directory=workspace + '/')
+
+                gokart.build(
+                    task,
+                    reset_register=False,
+                    log_level=logging.CRITICAL,
+                    task_dump_config=TaskDumpConfig(mode=mode, output_type=TaskDumpOutputType.DUMP),
+                )
+
+                dumped_files = [f for _, _, files in os.walk(os.path.join(workspace, 'log', 'task_info')) for f in files]
+                self.assertEqual(1, len(dumped_files))
+
+    def test_dump_refuses_to_overwrite_a_task_output_that_has_not_run_yet(self):
+        for mode, task_cls in ((TaskDumpMode.TABLE, _DumpPathCollidingTask), (TaskDumpMode.TREE, _DumpTxtPathCollidingTask)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as workspace:
+                task = task_cls(workspace_directory=workspace + '/')
+
+                with self.assertRaisesRegex(ValueError, 'task_info'):
+                    gokart.build(
+                        task,
+                        reset_register=False,
+                        log_level=logging.CRITICAL,
+                        task_dump_config=TaskDumpConfig(mode=mode, output_type=TaskDumpOutputType.DUMP),
+                    )
+
+                self.assertFalse(task.output().exists())
+
+    def test_dump_refuses_to_overwrite_a_cached_task_output(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            task = _DumpPathCollidingTask(workspace_directory=workspace + '/')
+            task.output().dump('cached')
+
+            with self.assertRaisesRegex(ValueError, 'task_info'):
+                gokart.build(
+                    task,
+                    reset_register=False,
+                    log_level=logging.CRITICAL,
+                    task_dump_config=TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP),
+                )
+
+            self.assertEqual('cached', task.output().load())
+
+
 @contextlib.contextmanager
 def _chdir(path: str):
     previous = os.getcwd()

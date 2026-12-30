@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import io
 import logging
+import os
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,9 +23,10 @@ from gokart.pandas_type_config import PandasTypeConfig
 from gokart.scheduler.incremental import IncrementalScheduler
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, SchedulerProtocol
-from gokart.target import TargetOnKart
+from gokart.target import TargetOnKart, make_target
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
+from gokart.utils import flatten
 from gokart.worker import Worker
 
 T = TypeVar('T')
@@ -151,6 +153,28 @@ class TaskDumpConfig:
     output_type: TaskDumpOutputType = TaskDumpOutputType.NONE
 
 
+def _collect_output_paths(task: TaskOnKart[Any], visited: set[str], paths: set[str]) -> None:
+    if task.task_id in visited:
+        return
+    visited.add(task.task_id)
+    for output in flatten(task.output()):
+        if output.is_persistent():
+            paths.add(os.path.normpath(output.path()))
+    for dep in flatten(task.requires()):
+        _collect_output_paths(dep, visited, paths)
+
+
+def _make_task_info_dump_target(task: TaskOnKart[Any], file_name: str) -> TargetOnKart:
+    # WHY: built directly instead of via task.make_target(), which a subclass may override (e.g. with persist=False) and then fail outside the scheduler.
+    target = make_target(os.path.join(task.workspace_directory, 'log', 'task_info', file_name), unique_id=task.make_unique_id())
+    # WHY: the dump runs before scheduling, so writing over a task's output would make build() skip run() or clobber a cached result.
+    output_paths: set[str] = set()
+    _collect_output_paths(task, set(), output_paths)
+    if os.path.normpath(target.path()) in output_paths:
+        raise ValueError(f'The task info dump path {target.path()} is also the output of a task in the tree. Change that output path to avoid overwriting it.')
+    return target
+
+
 def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = TaskDumpConfig()) -> None:
     match task_dump_config:
         case TaskDumpConfig(mode=TaskDumpMode.NONE, output_type=TaskDumpOutputType.NONE):
@@ -166,10 +190,10 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
             logger.info(output.read())
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP):
             tree = make_task_info_as_tree_str(task)
-            task.make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
+            _make_task_info_dump_target(task, f'{type(task).__name__}.txt').dump(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP):
             table = make_task_info_as_table(task)
-            task.make_target(f'log/task_info/{type(task).__name__}.pkl').dump(table)
+            _make_task_info_dump_target(task, f'{type(task).__name__}.pkl').dump(table)
         case _:
             raise ValueError(f'Unsupported TaskDumpConfig: {task_dump_config}')
 
