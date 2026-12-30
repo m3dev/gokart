@@ -23,6 +23,12 @@ class FileLike(Protocol):
     def tell(self) -> int: ...
 
 
+class WritableFileLike(Protocol):
+    """What a file processor needs from the stream it dumps to. The data is bytes or str, depending on the luigi format of the processor."""
+
+    def write(self, data: Any, /) -> object: ...
+
+
 def add_config(file_path: str) -> None:
     # luigi only warns and returns False when the file does not exist
     if not cast(Any, luigi.configuration).add_config_path(file_path):

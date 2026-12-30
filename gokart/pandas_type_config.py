@@ -27,6 +27,10 @@ class PandasTypeConfig(luigi.Config):
 
     @classmethod
     def check(cls, df: pd.DataFrame) -> None:
+        # luigi's Register metaclass is not an ABCMeta, so @abstractmethod is not enforced on instantiation.
+        # Config classes are never instantiated by gokart (check is a classmethod), so the contract is enforced at the point of use.
+        if getattr(cls.type_dict, '__isabstractmethod__', False):
+            raise TypeError(f'{cls.__name__} must implement the classmethod type_dict().')
         for column_name, column_type in cls.type_dict().items():
             cls._check_column(df, column_name, column_type)
 
