@@ -117,14 +117,21 @@ When used from an argument as follows:
     python main.py Task --local-scheduler --rerun
 
 
-``rerun`` parameter will look at the dependent tasks up to one level.
+``rerun=True`` makes the task itself rerun: its existing outputs are removed and it is treated as incomplete. It does not rerun the tasks that depend on it, nor the tasks it depends on.
 
-Example: Suppose we have a straight line pipeline composed of TaskA, TaskB and TaskC,  and TaskC is an endpoint of this pipeline. We also suppose that all the tasks have already been executed.
+Whether ``rerun=True`` takes effect depends on whether the task is reached when gokart checks which tasks need to run. The check starts from the task passed to ``gokart.build`` and walks down the dependencies. It does not go below a task that is already complete, so ``rerun=True`` on a task below a complete task is never evaluated.
 
-- TaskA(rerun=True)  ->  TaskB  ->  TaskC    # not rerunning
-- TaskA  ->  TaskB(rerun=True)  ->  TaskC    # rerunning TaskB and TaskC
+Example: Suppose we have a straight line pipeline composed of TaskA, TaskB and TaskC (TaskC depends on TaskB, and TaskB depends on TaskA), and ``gokart.build(TaskC())`` is called. We also suppose that all the tasks have already been executed.
 
-This is due to the way intermediate files are handled. ``rerun`` parameter is ``significant=False``, it does not affect the hash value. It is very important to understand this difference.
+- TaskA(rerun=True)  ->  TaskB  ->  TaskC    # nothing is rerun
+- TaskA  ->  TaskB(rerun=True)  ->  TaskC    # nothing is rerun
+- TaskA  ->  TaskB  ->  TaskC(rerun=True)    # only TaskC is rerun
+- TaskA  ->  TaskB(rerun=True)  ->  TaskC(rerun=True)    # TaskB and TaskC are rerun
+- TaskA(rerun=True)  ->  TaskB(rerun=True)  ->  TaskC(rerun=True)    # all tasks are rerun
+
+In the first two cases, TaskC is already complete, so TaskB and TaskA are never checked. To rerun a task in the middle of a pipeline, set ``rerun=True`` on every task from the endpoint down to it, or use an arbitrary parameter as described below.
+
+If the outputs of a task are removed and the task is rerun, a task that depends on it is not rerun as long as its own outputs exist. For example, ``TaskB(rerun=True)`` with ``TaskC(strict_check=True)`` reruns only TaskB, because TaskC's outputs still exist after TaskB finishes. This is due to the way intermediate files are handled. ``rerun`` parameter is ``significant=False``, it does not affect the hash value. It is very important to understand this difference.
 
 
 If you want to change the parameter of TaskA and rerun TaskB and TaskC, recommend adding an arbitrary parameter.
@@ -134,7 +141,7 @@ If you want to change the parameter of TaskA and rerun TaskB and TaskC, recommen
     class TaskA(gokart.TaskOnKart):
         version: luigi.IntParameter = luigi.IntParameter(default=1)
 
-If the hash value of TaskA will change, the dependent tasks (in this case, TaskB and TaskC) will rerun.
+If the hash value of TaskA will change, the dependent tasks (in this case, TaskB and TaskC) will rerun, because their output files with the new hash value do not exist yet.
 
 
 Check modification times
