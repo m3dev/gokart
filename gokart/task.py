@@ -93,7 +93,7 @@ _log_dump: ContextVar[tuple[TaskOnKart[Any], TargetOnKart] | None] = ContextVar(
 
 
 def before_dump(*, namespace: str | None | types.EllipsisType = ...) -> Callable[[_V], _V]:
-    """Register a validator for all tasks or one exact namespace in this process."""
+    """Omit namespace for all tasks, use None or '' for unnamed tasks, or pass a name for an exact match."""
     key = '' if namespace is None else namespace
 
     def register(validator: _V) -> _V:

@@ -277,10 +277,12 @@ Registration is process-local, so a separately started worker cannot rely on its
 Omit ``namespace`` to register a global ``gokart.DumpValidator`` for all tasks.
 An explicit namespace matches exactly. Use ``namespace=None`` or ``namespace=''`` for unnamed tasks only.
 You can register one global validator and one per namespace.
-After the built-in checks, ``dump()`` runs the global validator and then the matching
+Only ``TaskOnKart.dump()`` runs these validators. Calling ``target.dump()`` directly bypasses them.
+After the built-in checks, ``TaskOnKart.dump()`` runs the global validator and then the matching
 namespace validator for each value, regardless of registration order.
 Raising an exception prevents all writes in that call, including for a dictionary of targets.
-Supplementary logs skip validation.
+Supplementary logs skip these validators. If you override ``dump()``, pass the same target
+object to ``super().dump()`` so gokart can recognize log writes.
 
 
 Advanced Features

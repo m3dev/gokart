@@ -62,6 +62,18 @@ def test_failure_writes_nothing(kind):
     assert not list(Path.cwd().rglob('*.pkl'))
 
 
+def test_direct_target_dump_bypasses_task_validation():
+    gokart.before_dump()(reject)
+    task = Single()
+    target = task.output()
+    with pytest.raises(ValueError, match='rejected'):
+        task.dump(1, target)
+    assert not target.exists()
+
+    target.dump(1)
+    assert target.load() == 1
+
+
 @pytest.mark.parametrize('global_first', [True, False])
 @pytest.mark.parametrize('failure', ['global', 'sales'])
 def test_batch_checks_values_once_in_output_order_before_writing(global_first: bool, failure: str):
