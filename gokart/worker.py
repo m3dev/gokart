@@ -72,7 +72,8 @@ from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
 from gokart.parameter import ExplicitBoolParameter
-from gokart.scheduler.incremental import IncrementalScheduler
+from gokart.scheduler.incremental import LocalDispatch
+from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
 
 logger = logging.getLogger(__name__)
@@ -165,7 +166,8 @@ class _ExceptionFromChildProcess(NamedTuple):
         return ex
 
 
-_TaskResult = tuple[str, str | None, str | None, list[str], list[tuple[str, str, dict[str, str]]] | None, _ExceptionFromChildProcess | None]
+_Requirements = list[Task] | list[tuple[str, str, dict[str, str]]]
+_TaskResult = tuple[str, str | None, str | None, list[str], _Requirements | None, _ExceptionFromChildProcess | None]
 
 
 # luigi's rpc_message_callback decorator is untyped; declare it as signature-preserving
@@ -239,6 +241,7 @@ class TaskProcess(_ForkProcess):
         task_completion_cache: dict[str, Any] | None = None,
         task_completion_check_at_run: bool = True,
         check_yield: Callable[[str, int, list[Task]], None] | None = None,
+        local_requirements: bool = False,
     ) -> None:
         super().__init__()
         self.task = task
@@ -253,6 +256,7 @@ class TaskProcess(_ForkProcess):
         self.check_complete_on_run = check_complete_on_run
         self.task_completion_cache = task_completion_cache
         self.task_completion_check_at_run = task_completion_check_at_run
+        self.local_requirements = local_requirements
         self.check_yield = check_yield
 
         # completeness check using the cache
@@ -268,7 +272,7 @@ class TaskProcess(_ForkProcess):
             return None
         return cast(collections.abc.Generator[Any, Any, Any] | None, self.task.run())
 
-    def _run_get_new_deps(self) -> list[tuple[str, str, dict[str, str]]] | None:
+    def _run_get_new_deps(self) -> _Requirements | None:
         task_gen = self._run_task()
 
         if not isinstance(task_gen, collections.abc.Generator):
@@ -294,6 +298,8 @@ class TaskProcess(_ForkProcess):
                 tasks = cast(list[Task], cast(Any, requires).flat_requirements)
                 if self.check_yield is not None:
                     self.check_yield(self.task.task_id, position, tasks)
+                if self.local_requirements:
+                    return tasks
                 return [(t.task_module, t.task_family, cast(dict[str, str], t.to_str_params())) for t in tasks]
 
             # get the next generator result
@@ -312,7 +318,7 @@ class TaskProcess(_ForkProcess):
         status: str | None = FAILED
         expl = ''
         missing: list[str] = []
-        new_deps: list[tuple[str, str, dict[str, str]]] | None = []
+        new_deps: _Requirements | None = []
         exception_from_child: _ExceptionFromChildProcess | None = None
         try:
             # Verify that all the tasks are fulfilled! For external tasks we
@@ -585,7 +591,7 @@ class Worker:
         if scheduler is None:
             scheduler = Scheduler()
 
-        if isinstance(scheduler, IncrementalScheduler):
+        if isinstance(scheduler, LocalDispatch):
             scheduler.bind_worker()
         self.worker_processes = int(worker_processes)
         self._worker_info = self._generate_worker_info()
@@ -593,6 +599,11 @@ class Worker:
             self._config = gokart_worker()
         else:
             self._config = config
+
+        if isinstance(scheduler, NativeScheduler) and (
+            self._config.cache_task_completion or self._config.task_process_context or self._config.task_limit is not None
+        ):
+            raise ValueError('The native scheduler does not support cache_task_completion, task_process_context or task_limit')
 
         worker_id = worker_id or self._config.id or self._generate_worker_id(self._worker_info)
 
@@ -626,7 +637,7 @@ class Worker:
 
         # note that ``signal.signal(signal.SIGUSR1, fn)`` only works inside the main execution thread, which is why we
         # provide the ability to conditionally install the hook.
-        if not self._config.no_install_shutdown_handler:
+        if not isinstance(scheduler, NativeScheduler) and not self._config.no_install_shutdown_handler:
             try:
                 signal.signal(signal.SIGUSR1, self.handle_interrupt)
                 signal.siginterrupt(signal.SIGUSR1, False)
@@ -685,6 +696,8 @@ class Worker:
         """
         Start the KeepAliveThread.
         """
+        if isinstance(self._scheduler, NativeScheduler):
+            return self
         self._keep_alive_thread = luigi.worker.KeepAliveThread(self._scheduler, self._id, self._config.ping_interval, self._handle_rpc_message)
         self._keep_alive_thread.daemon = True
         self._keep_alive_thread.start()
@@ -694,8 +707,9 @@ class Worker:
         """
         Stop the KeepAliveThread and kill still running tasks.
         """
-        self._keep_alive_thread.stop()
-        self._keep_alive_thread.join()
+        if not isinstance(self._scheduler, NativeScheduler):
+            self._keep_alive_thread.stop()
+            self._keep_alive_thread.join()
         for task_id, task in self._running_tasks.items():
             if task.is_alive():
                 task.terminate()
@@ -746,10 +760,10 @@ class Worker:
         if not isinstance(task, Task):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise luigi.worker.TaskException(f'Can not schedule non-task {task}')
 
-        if isinstance(self._scheduler, IncrementalScheduler) and (
+        if isinstance(self._scheduler, LocalDispatch) and (
             task.batchable or task.accepts_messages or (task.worker_timeout if task.worker_timeout is not None else self._config.timeout)
         ):
-            raise ValueError('The incremental scheduler does not support batching, messages or worker timeouts')
+            raise ValueError(f'The {self._scheduler.name} scheduler does not support batching, messages or worker timeouts')
 
         if not task.initialized():
             # we can't get the repr of it since it's not initialized...
@@ -848,7 +862,7 @@ class Worker:
     def _already_scheduled(self, task: Task) -> bool:
         # Re-registering a failed task through a new branch would implicitly retry it.
         return (
-            isinstance(self._scheduler, IncrementalScheduler)
+            isinstance(self._scheduler, LocalDispatch)
             and task.task_id in self._scheduled_tasks
             and not _is_external(task)
             and not self._scheduler.is_done(task.task_id)
@@ -860,7 +874,7 @@ class Worker:
 
         Returns True if task and its dependencies were successfully scheduled or completed before.
         """
-        if isinstance(self._scheduler, IncrementalScheduler) and (
+        if isinstance(self._scheduler, LocalDispatch) and (
             self.worker_processes != 1
             or self._assistant
             or multiprocess
@@ -868,7 +882,7 @@ class Worker:
             or self._config.keep_alive
             or self._config.retry_external_tasks
         ):
-            raise ValueError('The incremental scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
+            raise ValueError(f'The {self._scheduler.name} scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
         if self._already_scheduled(task):
             return True
         if self._first_task is None and hasattr(task, 'task_id'):
@@ -1347,7 +1361,8 @@ class Worker:
             check_complete_on_run=self._config.check_complete_on_run,
             task_completion_cache=self._task_completion_cache,
             task_completion_check_at_run=self._config.task_completion_check_at_run,
-            check_yield=self._check_yield if isinstance(self._scheduler, IncrementalScheduler) else None,
+            local_requirements=isinstance(self._scheduler, NativeScheduler),
+            check_yield=self._check_yield if isinstance(self._scheduler, LocalDispatch) else None,
         )
 
     def _purge_children(self) -> None:
@@ -1414,7 +1429,7 @@ class Worker:
 
             new_deps: list[str] = []
             if new_requirements:
-                new_req = [cast(Task, load_task(module, name, params)) for module, name, params in new_requirements]
+                new_req = [req if isinstance(req, Task) else cast(Task, load_task(*req)) for req in new_requirements]
                 for t in new_req:
                     self.add(t)
                 new_deps = [t.task_id for t in new_req]
@@ -1443,7 +1458,7 @@ class Worker:
                 self._release_in_memory_outputs(task_id)
 
             # re-add task to reschedule missing dependencies
-            if missing and not isinstance(self._scheduler, IncrementalScheduler):
+            if missing and not isinstance(self._scheduler, LocalDispatch):
                 reschedule = True
 
                 # keep out of infinite loops by not rescheduling too many times
