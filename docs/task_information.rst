@@ -72,7 +72,7 @@ An example output is as follows:
 
     from gokart.tree.task_info import make_task_info_as_tree_str
 
-    make_task_info_as_tree_str(task, ignore_task_names)
+    make_task_info_as_tree_str(task, details=False, abbr=True, ignore_task_names=None)
     # Parameters
     # ----------
     # - task: TaskOnKart
