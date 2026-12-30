@@ -9,11 +9,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Pushes to master get a unique group so each one runs; otherwise a third push would replace a pending second run.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   formatting-check:
 
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
     - uses: actions/checkout@v7.0.1
