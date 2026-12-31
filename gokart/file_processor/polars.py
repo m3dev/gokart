@@ -38,14 +38,23 @@ def _to_dataframe(obj: Any) -> pl.DataFrame:
     return obj
 
 
-def _load_from_path_or_bytes(file: Any, *, lazy: bool, scan: Callable[[Any], pl.LazyFrame], read: Callable[[Any], pl.DataFrame]) -> pl.DataFrame | pl.LazyFrame:
-    # an S3 stream (ReadableS3File) has no local path that polars can scan, so it is read into memory first
-    if ObjectStorage.is_buffered_reader(file):
-        # Read temporary GCS downloads eagerly before the target removes them.
-        if lazy and is_temporary_download(file):
-            return read(file.name).lazy()
-        return scan(file.name) if lazy else read(file.name)
-    df = read(BytesIO(file.read()))
+def _load_from_path_or_bytes(
+    file: Any,
+    *,
+    lazy: bool,
+    scan: Callable[[Any], pl.LazyFrame],
+    read: Callable[[Any], pl.DataFrame],
+    read_by_path: bool = True,
+) -> pl.DataFrame | pl.LazyFrame:
+    stream = file.buffer if isinstance(file, TextWrapper) else file
+    if ObjectStorage.is_buffered_reader(stream):
+        if lazy and not is_temporary_download(file):
+            return scan(file.name)
+        source = file.name if read_by_path else file
+    else:
+        data = file.read()
+        source = data.encode('utf-8') if isinstance(data, str) else BytesIO(data)
+    df = read(source)
     return df.lazy() if lazy else df
 
 
@@ -68,17 +77,13 @@ class CsvFileProcessorPolars(FileProcessor):
         try:
             # scan_csv/read_csv only support 'utf8' and 'utf8-lossy'
             encoding: _CsvEncoding = 'utf8' if self._encoding in ('utf-8', 'utf8') else 'utf8-lossy'
-            stream = file.buffer if isinstance(file, TextWrapper) else file
-            if not ObjectStorage.is_buffered_reader(stream):
-                # Buffer S3 streams because they cannot seek and have no local path to scan.
-                data = file.read()
-                source = data.encode('utf-8') if isinstance(data, str) else data
-            elif self._lazy and not is_temporary_download(file):
-                return pl.scan_csv(file.name, separator=self._sep, encoding=encoding)
-            else:
-                source = file
-            df = pl.read_csv(source, separator=self._sep, encoding=encoding)
-            return df.lazy() if self._lazy else df
+            return _load_from_path_or_bytes(
+                file,
+                lazy=self._lazy,
+                scan=lambda path: pl.scan_csv(path, separator=self._sep, encoding=encoding),
+                read=lambda source: pl.read_csv(source, separator=self._sep, encoding=encoding),
+                read_by_path=False,
+            )
         except Exception as e:
             # Handle empty data gracefully
             if 'empty' in str(e).lower() or 'no data' in str(e).lower():
