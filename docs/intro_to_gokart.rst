@@ -100,7 +100,7 @@ How to running task
 
 Gokart has ``run`` and ``build`` methods for running task. Each has a different purpose.
 
-- ``gokart.run``: uses arguments on the shell. return retcode.
+- ``gokart.run``: uses arguments on the shell. On normal completion, ``gokart.run()`` passes the status code to ``sys.exit()``, so it does not return it.
 - ``gokart.build``: uses inline code on jupyter notebook, IPython, and more. return task output.
 
 
@@ -180,6 +180,11 @@ let gokart manage task state, dispatch and build status in memory.
 .. code:: python
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native')
+
+Passing ``scheduler="incremental"`` to ``gokart.build`` emits a ``DeprecationWarning``.
+This option is scheduled for removal in v3.0.0. For single-worker local builds
+that meet the requirements below, replace ``scheduler="incremental"`` with
+``scheduler="native"``. Otherwise, use ``scheduler="luigi"`` or omit the option.
 
 Tasks still use Luigi parameters, targets and events. The native worker registers yielded
 task instances directly without looking up their classes in Luigi's registry or

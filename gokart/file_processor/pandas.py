@@ -167,7 +167,8 @@ class FeatherFileProcessorPandas(FileProcessor):
             index_name: str | None = index_column[len(self.INDEX_COLUMN_PREFIX) :]
             if index_name == 'None':
                 index_name = None
-            loaded_df.index = pd.Index(loaded_df[index_column].values, name=index_name)
+            # Not .values, which converts timezone-aware timestamps to naive UTC ones.
+            loaded_df.index = pd.Index(loaded_df[index_column].array, name=index_name)
             loaded_df = loaded_df.drop(columns=[index_column])
 
         return loaded_df

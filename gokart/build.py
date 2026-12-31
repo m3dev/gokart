@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import io
 import logging
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from logging import getLogger
@@ -184,6 +185,14 @@ def _validate_native_options(env_params: dict[str, Any]) -> None:
         raise ValueError('The native scheduler does not support a remote scheduler')
 
 
+def _warn_incremental_deprecation() -> None:
+    warnings.warn(
+        'scheduler="incremental" is deprecated and scheduled for removal in v3.0.0. Use scheduler="native" for supported single-worker local builds.',
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 @overload
 def build(
     task: TaskOnKart[T],
@@ -225,13 +234,15 @@ def build(
     Sharing the most of its parameters with luigi.build (see https://luigi.readthedocs.io/en/stable/api/luigi.html?highlight=build#luigi.build)
 
     Use ``scheduler="native"`` to run one local gokart worker with in-process task state and direct yields.
-    Use ``gokart.build(task, scheduler="incremental")`` for static or yielded dependencies with one local worker.
+    ``scheduler="incremental"`` is deprecated and scheduled for removal in v3.0.0. Use ``"native"`` where supported.
     Use ``reset_register=False`` to keep yielded task classes registered for Luigi's task loader.
     Tasks restart after incomplete yields. Repeating the same incomplete dependencies at the same yield
     more than ``max_reschedules`` extra times fails the yielding task. Cycles raise ValueError.
     Unlike Luigi, a task with missing dependencies at run time fails without rescheduling.
     Parallel scheduling, batching, resources, retries, scheduler messages and worker timeouts are unsupported.
     """
+    if scheduler == 'incremental':
+        _warn_incremental_deprecation()
     if scheduler == 'native':
         _validate_native_options(env_params)
     if reset_register:

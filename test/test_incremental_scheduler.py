@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from copy import copy
 from typing import Any
 
@@ -45,6 +46,19 @@ class Node(gokart.TaskOnKart[str]):
             raise RuntimeError('failed')
         if self.name != 'no_output':
             self.dump(self.name)
+
+
+def test_incremental_deprecation():
+    with pytest.warns(DeprecationWarning, match=r'incremental.*v3\.0\.0.*native') as caught:
+        assert gokart.build(Node(name='leaf'), scheduler='incremental', reset_register=False) == 'leaf'
+    assert caught[0].filename == __file__
+
+
+@pytest.mark.parametrize('options', [{}, {'scheduler': 'luigi'}, {'scheduler': 'native'}])
+def test_other_schedulers_do_not_warn(options):
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', DeprecationWarning)
+        assert gokart.build(Node(name='leaf'), reset_register=False, **options) == 'leaf'
 
 
 @pytest.mark.parametrize('options', [{}, {'scheduler': 'incremental'}, {'scheduler': 'native'}])

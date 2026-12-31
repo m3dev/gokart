@@ -125,7 +125,7 @@ It is also possible to specify a file format other than pkl. The supported file 
 - .ini
 
 
-If dump something other than the above, can use :func:`~gokart.TaskOnKart.make_model_target`.
+If dump something other than the above, can use :func:`~gokart.task.TaskOnKart.make_model_target`.
 Please refer to :func:`~gokart.task.TaskOnKart.make_target` and described later Advanced Features section.
 
 
@@ -134,8 +134,13 @@ Please refer to :func:`~gokart.task.TaskOnKart.make_target` and described later 
     Please refer to :doc:`tutorial` section.
 
 .. note::
-    When using `.feather`, index will be converted to column at saving and restored to index at loading.
-    If you don't prefere saving index, set `store_index_in_feather=False` parameter at `gokart.target.make_target()`.
+    Feather targets save the pandas index as a column and restore it on load.
+    To omit the index, pass ``store_index_in_feather=False`` to ``gokart.target.make_target()``.
+
+    Loading a timezone-aware index now preserves its original timezone, even for existing files.
+    Earlier versions returned naive UTC timestamps. If you used ``df.index = df.index.tz_localize('UTC')``
+    after loading, remove that workaround to keep the original timezone or use
+    ``df.index = df.index.tz_convert('UTC')`` to convert the aware index to UTC.
 
 .. note::
     When you set `serialized_task_definition_check=True`, the task will rerun when you modify the scripts of the task.
@@ -271,7 +276,7 @@ For instance, an example implementation could be as follows:
             any_process(data)
 
 
-Usage is the same as `TaskOnKart.generator`.
+Usage is the same as :func:`~gokart.task.TaskOnKart.load`, except that it returns a generator.
 `load_generator` reads the divided file into iterations.
 It's effective when can't read all data to memory, because `load_generator` doesn't load all files at once.
 
@@ -291,15 +296,17 @@ The :func:`~gokart.task.TaskOnKart.make_model_target` method is used to dump for
             # please use 'zip'.
             return self.make_model_target(
                 'model.zip',
-                save_function=gensim.model.Word2Vec.save,
-                load_function=gensim.model.Word2Vec.load)
+                save_function=gensim.models.Word2Vec.save,
+                load_function=gensim.models.Word2Vec.load)
 
         def run(self):
             # -- train word2vec ---
             word2vec = train_word2vec()
             self.dump(word2vec)
 
-It is dumped and zipped with ``gensim.model.Word2Vec.save``.
+It is dumped and zipped with ``gensim.models.Word2Vec.save``.
+
+The extension of the file name must be ``.zip``; ``make_model_target`` raises ``ValueError`` for any other extension.
 
 Please refer to :func:`~gokart.task.TaskOnKart.make_model_target`.
 
