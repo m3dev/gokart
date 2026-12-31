@@ -215,6 +215,8 @@ class NpzFileProcessor(FileProcessor):
         return luigi.format.Nop
 
     def load(self, file: Any):
+        if not file.seekable():
+            file = BytesIO(file.read())
         return np.load(file)['data']
 
     def dump(self, obj: Any, file: Any):
