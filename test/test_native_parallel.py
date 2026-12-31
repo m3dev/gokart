@@ -350,7 +350,7 @@ def test_unpicklable_yield():
     with pytest.raises(GokartBuildError) as exc:
         build_parallel(task)
     (error,) = exc.value.raised_exceptions[task.make_unique_id()]
-    assert 'pickle' in str(error).lower()
+    assert 'Waiting.run.<locals>.<lambda>' in str(error)
 
 
 def test_yield_memory():
