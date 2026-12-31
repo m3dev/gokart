@@ -12,7 +12,6 @@ import tempfile
 from datetime import datetime
 from logging import getLogger
 from typing import Any, Final, cast
-from urllib.parse import urlsplit
 
 import luigi
 import luigi.format
@@ -26,10 +25,12 @@ logger = getLogger(__name__)
 
 
 def path_to_bucket_and_key(path: str) -> tuple[str, str]:
-    scheme, netloc, key, _, _ = urlsplit(path)
-    if scheme != 'gs':
+    scheme, separator, remainder = path.partition('://')
+    if scheme.lower() != 'gs' or not separator:
         raise ValueError(f'{path} is not a gs:// path.')
-    return netloc, key[1:]
+    # Object keys are literal names, not URL queries or fragments.
+    bucket, _, key = remainder.partition('/')
+    return bucket, key
 
 
 # GCS limits custom metadata to 8 KiB per object (keys plus values): https://cloud.google.com/storage/quotas#objects

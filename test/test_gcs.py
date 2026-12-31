@@ -40,6 +40,31 @@ class TestGCSClient:
 
         assert storage.Client().bucket(gcs_bucket).blob('data.bin').download_as_bytes() == b'hello'
 
+    def test_distinct_object_keys(self, gcs_bucket, tmp_path):
+        objects = {
+            'data.bin': b'original',
+            'data.bin#experiment-A': b'experiment A',
+            'data.bin?experiment=B': b'experiment B',
+        }
+
+        local = tmp_path / 'data.bin'
+        client = GCSClient()
+
+        for key, value in objects.items():
+            local.write_bytes(value)
+            client.put(str(local), f'gs://{gcs_bucket}/{key}')
+
+        bucket = storage.Client().bucket(gcs_bucket)
+        for key, value in objects.items():
+            assert bucket.blob(key).download_as_bytes() == value
+            with client.download(f'gs://{gcs_bucket}/{key}') as f:
+                assert f.read() == value
+
+        assert client.remove(f'gs://{gcs_bucket}/data.bin#experiment-A')
+        assert not client.exists(f'gs://{gcs_bucket}/data.bin#experiment-A')
+        assert client.exists(f'gs://{gcs_bucket}/data.bin')
+        assert client.exists(f'gs://{gcs_bucket}/data.bin?experiment=B')
+
     def test_put_sets_content_type_from_destination(self, gcs_bucket, tmp_path):
         local = tmp_path / 'luigi-tmp-123'
         local.write_bytes(b'a,b')
@@ -348,3 +373,16 @@ class TestGCSTarget:
 def test_path_to_bucket_and_key_rejects_a_path_that_is_not_on_gcs():
     with pytest.raises(ValueError, match='s3://bucket/key is not a gs:// path'):
         path_to_bucket_and_key('s3://bucket/key')
+
+
+@pytest.mark.parametrize(
+    'key',
+    [
+        'data.bin',
+        'data.bin#experiment-A',
+        'data.bin?experiment=B',
+        'dir/data%23.bin',
+    ],
+)
+def test_path_preserves_literal_object_key(key: str):
+    assert path_to_bucket_and_key(f'gs://bucket/{key}') == ('bucket', key)
