@@ -1,6 +1,7 @@
 import os
 import shutil
 import unittest
+from unittest import mock
 
 import boto3
 from moto import mock_aws
@@ -66,3 +67,38 @@ class TestS3ZipClient(unittest.TestCase):
         out_zip_client = S3ZipClient(file_path=file_path, temporary_directory=out_temporary_directory)
         self.assertFalse(os.path.exists(out_temporary_directory))
         out_zip_client.unpack_archive()
+
+    @mock_aws
+    def test_make_archive_removes_temporary_archive(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        os.makedirs(self.temporary_directory, exist_ok=True)
+
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=self.temporary_directory).make_archive()
+
+        self.assertFalse(os.path.exists(f'{self.temporary_directory}.zip'))
+
+    @mock_aws
+    def test_unpack_archive_removes_temporary_archive(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        in_directory = os.path.join(self.temporary_directory, 'in')
+        out_directory = os.path.join(self.temporary_directory, 'out')
+        os.makedirs(in_directory)
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=in_directory).make_archive()
+
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=out_directory).unpack_archive()
+
+        self.assertFalse(os.path.exists(f'{out_directory}.zip'))
+
+    @mock_aws
+    def test_make_archive_removes_temporary_archive_if_upload_fails(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        os.makedirs(self.temporary_directory, exist_ok=True)
+        zip_client = S3ZipClient(file_path='s3://test/test.zip', temporary_directory=self.temporary_directory)
+
+        with mock.patch.object(zip_client._client, 'put', side_effect=RuntimeError('upload failed')), self.assertRaises(RuntimeError):
+            zip_client.make_archive()
+
+        self.assertFalse(os.path.exists(f'{self.temporary_directory}.zip'))

@@ -1,5 +1,6 @@
 import os
 
+import pytest
 from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
 
 from gokart.gcs_zip_client import GCSZipClient
@@ -43,3 +44,17 @@ class TestGCSZipClient:
 
     def test_remove_missing_archive_does_not_raise(self, gcs_bucket, tmp_path):
         GCSZipClient(file_path=f'gs://{gcs_bucket}/missing.zip', temporary_directory=str(tmp_path)).remove()
+
+    def test_make_archive_raises_if_temporary_directory_is_missing(self, gcs_bucket, tmp_path):
+        client = GCSZipClient(file_path=f'gs://{gcs_bucket}/model.zip', temporary_directory=str(tmp_path / 'missing'))
+
+        with pytest.raises(FileNotFoundError):
+            client.make_archive()
+
+    def test_make_archive_removes_temporary_archive(self, gcs_bucket, tmp_path):
+        in_directory = tmp_path / 'in'
+        in_directory.mkdir()
+
+        GCSZipClient(file_path=f'gs://{gcs_bucket}/model.zip', temporary_directory=str(in_directory)).make_archive()
+
+        assert not (tmp_path / 'in.zip').exists()
