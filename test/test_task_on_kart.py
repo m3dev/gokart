@@ -948,5 +948,40 @@ class LoadTaskListTest(unittest.TestCase):
             self.assertEqual(reader.requires_calls, 2)
 
 
+class _PlainLoadSource(luigi.ExternalTask):
+    task_namespace = __name__
+    file_path: luigi.Parameter[str] = luigi.Parameter()
+
+    def output(self):
+        return [luigi.LocalTarget(str(self.file_path))]
+
+
+@pytest.mark.parametrize('api', ['load', 'load_generator'])
+def test_load_with_mixed_luigi_dependencies(tmp_path, api):
+    selected = _LoadSource(value=1, workspace_directory=str(tmp_path))
+    unrelated = _LoadSource(value=2, workspace_directory=str(tmp_path))
+    selected.dump(1)
+
+    external_path = tmp_path / 'external.txt'
+    external_path.write_text('external', encoding='utf-8')
+    external = _PlainLoadSource(file_path=str(external_path))
+
+    reader = _DummyTask()
+    reader.requires = Mock(return_value={'external': external, 'sources': [selected]})
+
+    load = getattr(reader, api)
+
+    result = load(selected)
+    if api == 'load':
+        assert result == 1
+    else:
+        assert list(result) == [1]
+
+    assert list(load([selected, selected])) == [1, 1]
+
+    with pytest.raises(ValueError, match='should be in requires method'):
+        list(load([unrelated]))
+
+
 if __name__ == '__main__':
     unittest.main()
