@@ -27,7 +27,6 @@ gokart.errors module
     :members:
     :undoc-members:
     :show-inheritance:
-    :imported-members:
 
 gokart.file\_processor module
 -----------------------------

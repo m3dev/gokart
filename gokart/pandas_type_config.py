@@ -9,14 +9,13 @@ from luigi.task_register import Register
 
 from gokart._pandas import is_pandas_data_frame
 
+# WHY: these errors moved to gokart.errors; the old import path keeps working.
+from gokart.errors import PandasTypeError
+
 if TYPE_CHECKING:
     import pandas as pd
 
 logger = getLogger(__name__)
-
-
-class PandasTypeError(Exception):
-    """Raised when the type of the pandas DataFrame column is not as expected."""
 
 
 class PandasTypeConfig(luigi.Config):

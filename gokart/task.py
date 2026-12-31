@@ -28,6 +28,9 @@ from gokart.conflict_prevention_lock.lock_config import (
     uses_object_storage_lock,
 )
 from gokart.conflict_prevention_lock.redis_import import import_redis
+
+# WHY: these errors moved to gokart.errors; the old import path keeps working.
+from gokart.errors import EmptyDumpError
 from gokart.file_processor import FileProcessor, FileProcessorProtocol, make_file_processor
 from gokart.in_memory.target import make_in_memory_target
 from gokart.pandas_type_config import PandasTypeConfigMap
@@ -49,10 +52,6 @@ logger = getLogger(__name__)
 T = TypeVar('T')
 _F = TypeVar('_F', bound=Callable[..., Any])
 K = TypeVar('K')
-
-
-class EmptyDumpError(ValueError):
-    """Raised when the task attempts to dump an empty DataFrame even though it is prohibited (``fail_on_empty_dump`` is set to True)"""
 
 
 _DROPPED = object()

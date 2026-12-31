@@ -10,6 +10,9 @@ from typing import NamedTuple, Protocol, cast
 
 from gokart.conflict_prevention_lock.lock_config import DEFAULT_SKEW_MARGIN_SECONDS
 
+# WHY: these errors moved to gokart.errors; the old import path keeps working.
+from gokart.errors import ConditionalConflictError, LockLostError
+
 logger = getLogger(__name__)
 
 
@@ -23,17 +26,6 @@ class StoredLock(NamedTuple):
     version: str  # GCS generation / S3 ETag: changes on every write
     updated_at: float  # server-side last write time (epoch seconds)
     body: bytes
-
-
-class LockLostError(Exception):
-    """Raised when the lock was taken over by someone else or removed before it could be extended."""
-
-
-class ConditionalConflictError(Exception):
-    """Another conditional write to the same object was in flight and kept conflicting after a retry.
-
-    This is neither "we lost the lock" nor a precondition failure, so a heartbeat keeps its version and tries again, and a waiter stays parked.
-    """
 
 
 class ObjectLockStore(Protocol):
