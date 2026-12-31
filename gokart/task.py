@@ -71,7 +71,7 @@ _yield_reruns: ContextVar[_YieldScope | None] = ContextVar('yield_reruns', defau
 
 
 @contextmanager
-def yield_rerun_scope(consumed: set[str], *, in_child: bool, unfinished: Callable[[luigi.Task], bool] | None = None) -> Generator[None]:
+def _yield_rerun_scope(consumed: set[str], *, in_child: bool, unfinished: Callable[[luigi.Task], bool] | None = None) -> Generator[None]:
     token = _yield_reruns.set(_YieldScope(consumed, in_child, unfinished))
     try:
         yield
@@ -80,7 +80,7 @@ def yield_rerun_scope(consumed: set[str], *, in_child: bool, unfinished: Callabl
 
 
 @contextmanager
-def track_output_inputs(inputs: list[luigi.Task]) -> Generator[None]:
+def _track_output_inputs(inputs: list[luigi.Task]) -> Generator[None]:
     token = _output_inputs.set(inputs)
     try:
         yield
@@ -317,7 +317,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         inputs_used: list[luigi.Task] | None = None
         if unfinished is not None:
             inputs_used = []
-            with track_output_inputs(inputs_used):
+            with _track_output_inputs(inputs_used):
                 outputs = flatten(self.output())
             if any(map(unfinished, inputs_used)):
                 return False

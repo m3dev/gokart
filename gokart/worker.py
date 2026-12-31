@@ -79,7 +79,7 @@ from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, T
 from gokart.scheduler.incremental import LocalDispatch
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
-from gokart.task import TaskOnKart, track_output_inputs, yield_rerun_scope
+from gokart.task import TaskOnKart, _track_output_inputs, _yield_rerun_scope  # pyright: ignore[reportPrivateUsage]
 
 if TYPE_CHECKING:
     import psutil
@@ -300,7 +300,7 @@ class TaskProcess(_ForkProcess):
     def _check_runtime_complete(self, task: Task) -> bool:
         if not self.consumed_reruns:
             return self.check_complete(task)
-        with yield_rerun_scope(self.consumed_reruns, in_child=True):
+        with _yield_rerun_scope(self.consumed_reruns, in_child=True):
             return self.check_complete(task)
 
     def _should_check_completion_at_run(self) -> bool:
@@ -341,7 +341,7 @@ class TaskProcess(_ForkProcess):
         if blocked(probing=True):
             return False
         try:
-            with yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=observe):
+            with _yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=observe):
                 complete = bool(cast(Any, requires).complete(self.check_complete))
         except Exception:
             if blocked(probing=True):
@@ -357,7 +357,7 @@ class TaskProcess(_ForkProcess):
 
     def _run_get_new_deps(self) -> _Requirements | None:
         if self.restarting:
-            with yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=self.wait_for_yield):
+            with _yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=self.wait_for_yield):
                 task_gen = self._run_task()
         else:
             task_gen = self._run_task()
@@ -366,7 +366,7 @@ class TaskProcess(_ForkProcess):
             return None
 
         if self.wait_for_yield is not None:
-            with yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=self.wait_for_yield):
+            with _yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=self.wait_for_yield):
                 result = self._advance_generator(task_gen)
                 # Release only our reference under the guard. Explicit close would also finalize retained generators.
                 del task_gen
@@ -390,7 +390,7 @@ class TaskProcess(_ForkProcess):
                 requires = DynamicRequirements(requires)
 
             inputs: list[Task] = []
-            with track_output_inputs(inputs) if self.wait_for_yield is not None else contextlib.nullcontext():
+            with _track_output_inputs(inputs) if self.wait_for_yield is not None else contextlib.nullcontext():
                 complete = self._yield_complete(requires)
                 if complete:
                     next_send = cast(Any, requires.paths)
@@ -1509,7 +1509,7 @@ class Worker:
         if task_id in self._deferred_reruns:
             forced = self._deferred_reruns.pop(task_id)
             try:
-                with yield_rerun_scope(self._consumed_reruns, in_child=False):
+                with _yield_rerun_scope(self._consumed_reruns, in_child=False):
                     forced.complete()
             except Exception as ex:
                 self._release_run_lock(task_id)
@@ -1765,7 +1765,7 @@ class Worker:
                 new_req = [req if isinstance(req, Task) else cast(Task, load_task(*req)) for req in new_requirements]
                 for t in new_req:
                     if isinstance(self._scheduler, NativeScheduler) and self.worker_processes > 1:
-                        with yield_rerun_scope(self._consumed_reruns, in_child=False, unfinished=self._has_unfinished_dependency):
+                        with _yield_rerun_scope(self._consumed_reruns, in_child=False, unfinished=self._has_unfinished_dependency):
                             self.add(t)
                     else:
                         self.add(t)

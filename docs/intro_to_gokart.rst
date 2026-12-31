@@ -181,14 +181,20 @@ let gokart manage task state, dispatch and build status in memory.
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native')
 
-Pass an explicit worker count to run up to that many tasks in forked processes.
+Pass ``workers > 1`` explicitly to run up to that many tasks in forked processes.
 The parent schedules shared dependencies once by task ID. Outputs must be visible
-across processes. Parallel native builds reject ``InMemoryTarget``. A worker count
-above one in configuration alone raises ``ValueError``.
+across processes. Parallel native builds reject ``InMemoryTarget``.
 
-An incomplete yield sends the yielded task instances back to the parent using
-pickle, including with the default ``reset_register=True``. Use picklable tasks.
-The yielding task restarts in a fresh process. Changes to ``self`` and globals
+Setting ``workers > 1`` in configuration alone raises ``ValueError``.
+
+With any worker count, an incomplete yield restarts ``run()`` from the beginning.
+If a task yields incomplete dependencies ``k`` times before succeeding, it starts
+``k + 1`` times. Make the code before each yield safe to repeat.
+
+With multiple workers, an incomplete yield sends the yielded task instances
+back to the parent using pickle, including with the default ``reset_register=True``.
+Use picklable tasks.
+Each restart uses a fresh process. Changes to ``self`` and globals
 are lost between attempts. Persist progress in shared targets and finish any
 subprocesses before yielding. The worker stops the attempt's process group
 when it receives an incomplete yield.
@@ -228,8 +234,7 @@ the native worker registers yielded
 task instances directly without looking up their classes in Luigi's registry or
 reconstructing them from string parameters. This preserves instance state and
 works with the default ``reset_register=True``. Parameters still need to serialize
-for task IDs and registration. A task restarts after an incomplete yield. Make the
-code before each yield safe to repeat.
+for task IDs and registration.
 
 Like ``"incremental"``, native scheduling propagates priority to dependencies,
 raises ``ValueError`` for cycles and fails a task if its inputs disappear before execution.

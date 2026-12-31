@@ -367,6 +367,7 @@ def test_interrupt_after_yield():
         worker._run_task(parent)
         while worker._running_tasks:
             worker._handle_next_task()
+        assert_grandchild_stopped()
         child = worker._get_work().task_id
         assert child is not None
         assert child == Branch(name='shared').task_id
@@ -375,6 +376,10 @@ def test_interrupt_after_yield():
         raise KeyboardInterrupt
     assert pid is not None
     assert_reaped(pid)
+    assert_grandchild_stopped()
+
+
+def assert_grandchild_stopped():
     with contextlib.suppress(psutil.NoSuchProcess):
         assert psutil.Process(int(Path('grandchild').read_text())).status() == psutil.STATUS_ZOMBIE
 
@@ -404,8 +409,9 @@ class Sequence(Branch):
         self.record('write')
 
 
-def test_sequence():
-    assert build_parallel(Sequence(name='sequence')) == 'firstsecond'
+@pytest.mark.parametrize('workers', [1, 2])
+def test_sequence(workers):
+    assert gokart.build(Sequence(name='sequence'), scheduler='native', workers=workers, reset_register=False) == 'firstsecond'
     events = [line.split()[1] for line in Path('events').read_text().splitlines() if line.startswith('sequence ')]
     assert events == ['start', 'start', 'first', 'start', 'first', 'second', 'write']
 
