@@ -8,6 +8,7 @@ import luigi
 import gokart
 from gokart.build import TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, process_task_info
 from gokart.required_task_output import RequiredTaskOutput
+from gokart.target import optional_target_path
 from gokart.tree.task_info import make_task_info_as_table
 from gokart.tree.task_info_formatter import make_task_info_tree
 
@@ -147,3 +148,21 @@ class TestPathlessTarget:
         task = _PathlessOutputTask(workspace_directory=str(tmp_path))
         task._dump_task_log()
         assert task.task_log['file_path'] == []
+
+
+class _CountingPathTarget(luigi.Target):
+    reads = 0
+
+    @property
+    def path(self) -> str:
+        type(self).reads += 1
+        return '/counted'
+
+    def exists(self) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return True
+
+
+def test_optional_target_path_reads_property_once() -> None:
+    _CountingPathTarget.reads = 0
+    assert optional_target_path(_CountingPathTarget()) == '/counted'
+    assert _CountingPathTarget.reads == 1
