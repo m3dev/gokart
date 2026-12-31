@@ -38,6 +38,7 @@ from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, T
 from gokart.required_task_output import RequiredTaskOutput
 from gokart.target import (
     TargetOnKart,
+    has_target_path,
     is_persistent_target,
     make_model_target,
     make_target,
@@ -106,9 +107,11 @@ class TaskOnKart(luigi.Task, Generic[T]):
     * :py:meth:`dump` - this save a object as output of this task.
     """
 
+    #: A directory to set outputs on. Use a path starting with ``s3://`` for S3.
     workspace_directory: luigi.Parameter[str] = luigi.Parameter(
         default='./resources/', description='A directory to set outputs on. Please use a path starts with s3:// when you use s3.', significant=False
     )
+    #: A directory to save temporary files.
     local_temporary_directory: luigi.Parameter[str] = luigi.Parameter(
         default='./resources/tmp/', description='A directory to save temporary files.', significant=False
     )
@@ -220,6 +223,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     # is flagged as incompatible even though it is a valid covariant refinement.
     # Suppress until luigi makes FlattenableItems covariant upstream.
     def input(self) -> FlattenableItems[TargetOnKart]:  # pyright: ignore[reportIncompatibleMethodOverride]
+        """Return the outputs of the tasks returned by :meth:`requires`, with the same structure."""
         return cast(FlattenableItems[TargetOnKart], super().input())
 
     def output(self) -> FlattenableItems[TargetOnKart]:  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -634,7 +638,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     @_event_handler(luigi.Event.SUCCESS)
     def _dump_task_log(self):
-        self.task_log['file_path'] = [target_path(target) for target in flatten(self.output())]
+        self.task_log['file_path'] = [target_path(target) for target in flatten(self.output()) if has_target_path(target)]
         if self._should_dump_supplementary_log_files():
             self.dump(self.task_log, self._get_task_log_target())
 

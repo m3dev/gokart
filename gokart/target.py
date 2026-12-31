@@ -217,6 +217,11 @@ def is_persistent_target(target: luigi.Target) -> bool:
     return not isinstance(target, TargetOnKart) or target.is_persistent()
 
 
+def has_target_path(target: luigi.Target) -> bool:
+    """Whether target_path() works: a plain luigi target such as one that only defines exists() has no path."""
+    return isinstance(target, TargetOnKart) or hasattr(target, 'path')
+
+
 def target_path(target: luigi.Target) -> str:
     """TargetOnKart.path() that also accepts plain luigi targets such as luigi.LocalTarget, whose path is an attribute."""
     if isinstance(target, TargetOnKart):
