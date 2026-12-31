@@ -102,3 +102,40 @@ class TestS3ZipClient(unittest.TestCase):
             zip_client.make_archive()
 
         self.assertFalse(os.path.exists(f'{self.temporary_directory}.zip'))
+
+    @mock_aws
+    def test_make_archive_with_trailing_slash_uploads_the_archive_and_keeps_sibling_zip(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        in_directory = os.path.join(self.temporary_directory, 'in')
+        os.makedirs(in_directory)
+        with open(os.path.join(in_directory, 'weights.txt'), 'w') as f:
+            f.write('w')
+        sibling = f'{in_directory}.zip'
+        with open(sibling, 'w') as f:
+            f.write('sibling')
+
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=in_directory + '/').make_archive()
+
+        out_directory = os.path.join(self.temporary_directory, 'out')
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=out_directory).unpack_archive()
+        with open(os.path.join(out_directory, 'weights.txt')) as f:
+            self.assertEqual(f.read(), 'w')
+        with open(sibling) as f:
+            self.assertEqual(f.read(), 'sibling')
+
+    @mock_aws
+    def test_unpack_archive_with_trailing_slash_keeps_sibling_zip(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        in_directory = os.path.join(self.temporary_directory, 'in')
+        out_directory = os.path.join(self.temporary_directory, 'out')
+        os.makedirs(in_directory)
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=in_directory).make_archive()
+        with open(f'{out_directory}.zip', 'w') as f:
+            f.write('sibling')
+
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=out_directory + '/').unpack_archive()
+
+        with open(f'{out_directory}.zip') as f:
+            self.assertEqual(f.read(), 'sibling')

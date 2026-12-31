@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import tempfile
 import uuid
 import zipfile
 from abc import abstractmethod
@@ -97,16 +98,11 @@ class ObjectStorageZipClient(ZipClient):
         if not os.path.exists(self._temporary_directory):
             # Check path existence since shutil.make_archive() of python 3.10+ does not check it.
             raise FileNotFoundError(f'Temporary directory {self._temporary_directory} is not found.')
-        shutil.make_archive(base_name=self._temporary_directory, format=extension[1:], root_dir=self._temporary_directory)
-        try:
-            self._upload(self._temporary_file_path(), metadata)
-        finally:
-            os.remove(self._temporary_file_path())
+        # Stage outside the input tree: a base name derived from it can collide with a sibling file, and ends up inside the tree when it has a trailing slash.
+        with tempfile.TemporaryDirectory() as staging_directory:
+            archive_path = shutil.make_archive(base_name=os.path.join(staging_directory, 'archive'), format=extension[1:], root_dir=self._temporary_directory)
+            self._upload(archive_path, metadata)
 
     @property
     def path(self) -> str:
         return self._file_path
-
-    def _temporary_file_path(self) -> str:
-        extension = os.path.splitext(self._file_path)[1]
-        return self._temporary_directory.removesuffix('/') + extension
