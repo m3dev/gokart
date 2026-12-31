@@ -17,9 +17,10 @@ from unittest.mock import patch
 import luigi
 import luigi.mock
 from luigi import setup_logging
+from luigi.task_register import Register
 
 import gokart
-from gokart.build import GokartBuildError, LoggerConfig, TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, process_task_info
+from gokart.build import GokartBuildError, LoggerConfig, TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, _collect_output_paths, process_task_info
 from gokart.build import logger as build_logger
 from gokart.errors import ChildProcessTaskError
 from gokart.target import make_target
@@ -383,6 +384,79 @@ class _LocalTargetDepRoot(gokart.TaskOnKart[str]):
         self.dump('root')
 
 
+# WHY: a leaf is only skipped when Python reuses a freed leaf's id, which needs many branches to happen reliably.
+_INSTANCE_CACHE_BRANCHES = 150
+
+
+class _InstanceCacheLeaf(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    output_relative_path: luigi.Parameter[str] = luigi.Parameter(significant=False)
+
+    def output(self):
+        return self.make_target(self.output_relative_path, use_unique_id=False)
+
+    def run(self):
+        self.dump('leaf')
+
+
+class _InstanceCacheBranch(gokart.TaskOnKart[str]):
+    """Builds its leaf lazily, so the leaf is freed as soon as the traversal leaves this branch."""
+
+    task_namespace = __name__
+    index: luigi.IntParameter = luigi.IntParameter()
+    leaf_relative_path: luigi.Parameter[str] = luigi.Parameter(significant=False)
+
+    def requires(self):
+        return _InstanceCacheLeaf(workspace_directory=self.workspace_directory, output_relative_path=self.leaf_relative_path)
+
+    def run(self):
+        self.dump('branch')
+
+
+class _InstanceCacheRoot(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    colliding_relative_path: luigi.Parameter[str] = luigi.Parameter(significant=False)
+    colliding_index: luigi.IntParameter = luigi.IntParameter(significant=False)
+
+    def requires(self):
+        return [
+            _InstanceCacheBranch(
+                index=i,
+                leaf_relative_path=self.colliding_relative_path if i == self.colliding_index else f'leaf_{i}.pkl',
+                workspace_directory=self.workspace_directory,
+            )
+            for i in range(_INSTANCE_CACHE_BRANCHES)
+        ]
+
+    def run(self):
+        self.dump('root')
+
+
+class _PathlessTarget(luigi.Target):
+    def exists(self) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return True
+
+
+class _PathlessTargetDep(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def output(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        return _PathlessTarget()
+
+    def run(self):
+        pass
+
+
+class _PathlessTargetDepRoot(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def requires(self):
+        return _PathlessTargetDep()
+
+    def run(self):
+        self.dump('root')
+
+
 class ProcessTaskInfoDumpEdgeCasesTest(unittest.TestCase):
     def test_dump_detects_collision_between_absolute_output_and_relative_dump_path(self):
         with tempfile.TemporaryDirectory() as cwd, _chdir(cwd):
@@ -407,6 +481,36 @@ class ProcessTaskInfoDumpEdgeCasesTest(unittest.TestCase):
                 process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP))
 
             self.assertEqual('cached', second_dep.output().load())
+
+    def test_dump_visits_every_task_instance_when_luigi_instance_cache_is_disabled(self):
+        # WHY: a leaf is freed once its branch is done, so Python may give its id to a later leaf; the collision check must not skip that one.
+        Register.disable_instance_cache()
+        try:
+            with tempfile.TemporaryDirectory() as workspace:
+                task = _InstanceCacheRoot(colliding_relative_path='unused.pkl', colliding_index=-1, workspace_directory=workspace + '/')
+                visited: dict[int, gokart.TaskOnKart[Any]] = {}
+                output_paths: set[str] = set()
+
+                _collect_output_paths(task, visited, output_paths)
+
+                expected = {os.path.realpath(os.path.join(workspace, f'leaf_{i}.pkl')) for i in range(_INSTANCE_CACHE_BRANCHES)}
+                self.assertEqual(set(), expected - output_paths)
+        finally:
+            Register.clear_instance_cache()
+
+    def test_dump_skips_dependency_outputs_that_are_not_files(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            task = _PathlessTargetDepRoot(workspace_directory=workspace + '/')
+
+            gokart.build(
+                task,
+                reset_register=False,
+                log_level=logging.CRITICAL,
+                task_dump_config=TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP),
+            )
+
+            dumped_files = [f for _, _, files in os.walk(os.path.join(workspace, 'log', 'task_info')) for f in files]
+            self.assertEqual(1, len(dumped_files))
 
     def test_dump_accepts_dependency_returning_plain_luigi_local_target(self):
         for mode in (TaskDumpMode.TREE, TaskDumpMode.TABLE):

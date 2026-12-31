@@ -161,13 +161,15 @@ def _normalize_path(path: str) -> str:
     return os.path.realpath(path)
 
 
-def _collect_output_paths(task: TaskOnKart[Any], visited: set[int], paths: set[str]) -> None:
+def _collect_output_paths(task: TaskOnKart[Any], visited: dict[int, TaskOnKart[Any]], paths: set[str]) -> None:
     # WHY: keyed by instance, not task_id: instances differing only in an insignificant parameter such as workspace_directory share a task_id but have different outputs.
     if id(task) in visited:
         return
-    visited.add(id(task))
+    # WHY: the task is stored so that it stays alive and its id() cannot be reused by a later task (see TaskOnKart._complete_requirement).
+    visited[id(task)] = task
     for output in flatten(task.output()):
-        if is_persistent_target(output):
+        # WHY: a plain luigi.Target may have no path at all (it only has exists()), so it cannot collide with a file.
+        if is_persistent_target(output) and hasattr(output, 'path'):
             paths.add(_normalize_path(target_path(output)))
     for dep in flatten(task.requires()):
         _collect_output_paths(dep, visited, paths)
@@ -178,7 +180,7 @@ def _make_task_info_dump_target(task: TaskOnKart[Any], file_name: str) -> Target
     target = make_target(os.path.join(task.workspace_directory, 'log', 'task_info', file_name), unique_id=task.make_unique_id())
     # WHY: the dump runs before scheduling, so writing over a task's output would make build() skip run() or clobber a cached result.
     output_paths: set[str] = set()
-    _collect_output_paths(task, set(), output_paths)
+    _collect_output_paths(task, {}, output_paths)
     if _normalize_path(target.path()) in output_paths:
         raise ValueError(f'The task info dump path {target.path()} is also the output of a task in the tree. Change that output path to avoid overwriting it.')
     return target
