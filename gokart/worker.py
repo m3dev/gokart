@@ -291,7 +291,7 @@ class TaskProcess(_ForkProcess):
         self.consumed_reruns: set[str] = set()
         self.observed_reruns: set[str] = set()
         self.rerun_parameters: dict[int, TaskOnKart[Any]] = {}
-        self.completed_parameters: dict[int, TaskOnKart[Any]] = {}
+        self.completed_parameters: set[int] = set()
         self.wait_for_yield: Callable[[Task], bool] | None = None
 
         # completeness check using the cache
@@ -352,7 +352,7 @@ class TaskProcess(_ForkProcess):
         for task in tasks:
             parameter = self.rerun_parameters.get(id(task))
             if parameter is not None and parameter is task and not parameter._rerun_state:  # pyright: ignore[reportPrivateUsage]
-                self.completed_parameters[id(task)] = parameter
+                self.completed_parameters.add(id(task))
         return True
 
     def _run_get_new_deps(self) -> _Requirements | None:
@@ -496,9 +496,9 @@ class TaskProcess(_ForkProcess):
     def send_native_result(self, output: BinaryIO, result: _TaskResult) -> None:
         try:
             requested = _rerun_parameters(cast(list[Task], result[4] or []))
-            # Pickle these references with the result so they alias the exact tasks checked by the parent.
-            yielded = {key: child for key, child in requested.items() if self.rerun_parameters.get(key) is child}
-            yielded.update(self.completed_parameters)
+            # Only pending references need to alias the tasks checked by the parent after unpickling.
+            yielded: dict[int, TaskOnKart[Any] | None] = dict.fromkeys(self.completed_parameters)
+            yielded.update((key, child) for key, child in requested.items() if self.rerun_parameters.get(key) is child)
             payload = pickle.dumps((result, self.yield_position, self.observed_reruns, self.ran, yielded))
         except Exception as ex:
             error = result[-1] or _ExceptionFromChildProcess.from_exception(ex)
@@ -797,7 +797,7 @@ class Worker:
         self._consumed_reruns: set[str] = set()
         self._executed: set[str] = set()
         self._joined_reruns: dict[int, Task] = {}
-        self._yielded_parameters: list[tuple[TaskOnKart[Any], TaskOnKart[Any]]] = []
+        self._yielded_parameters: list[tuple[TaskOnKart[Any], TaskOnKart[Any] | None]] = []
         self._deferred_reruns: dict[str, Task] = {}
         self._unfinished: tempfile.TemporaryDirectory[str] | None = None
         self._running_tasks: dict[str, TaskProcess] = {}
@@ -1679,7 +1679,9 @@ class Worker:
             with self._native_results[task_id] as output:
                 output.seek(0)
                 try:
-                    result, position, observed, ran, yielded = cast(tuple[_TaskResult, int, set[str], bool, dict[int, TaskOnKart[Any]]], pickle.load(output))
+                    result, position, observed, ran, yielded = cast(
+                        tuple[_TaskResult, int, set[str], bool, dict[int, TaskOnKart[Any] | None]], pickle.load(output)
+                    )
                 except Exception:
                     logger.exception('Could not read the result of %s', task_id)
                     result, position, observed, ran, yielded = None, 0, set[str](), False, {}
@@ -1919,8 +1921,9 @@ class Worker:
     def _propagate_reruns(self) -> None:
         # An inner yield consumes the copy that links its parent to the original reference.
         for original, requested in reversed(self._yielded_parameters):
-            joined = self._joined_reruns.get(id(requested)) is requested
-            if original.task_id in self._consumed_reruns and (joined or not requested._rerun_state):  # pyright: ignore[reportPrivateUsage]
+            if original.task_id not in self._consumed_reruns:
+                continue
+            if requested is None or self._joined_reruns.get(id(requested)) is requested or not requested._rerun_state:  # pyright: ignore[reportPrivateUsage]
                 original._rerun_state = False  # pyright: ignore[reportPrivateUsage]
 
     def _handle_rpc_message(self, message: RpcMessage) -> None:

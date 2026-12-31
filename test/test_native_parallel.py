@@ -1313,6 +1313,37 @@ def test_completed_yield_syncs_only_consumed_parameters():
     child = Branch(name='fresh', rerun=True)
     other = copy(child)
     untouched = copy(child)
+    vars(other)['callback'] = lambda: None
     assert build_parallel(RepeatedParameter(name='reader', child=child, other=other)) == 'fresh'
     assert child.complete() and other.complete()
     assert not untouched.complete()
+
+
+@pytest.mark.parametrize('pending', [False, True])
+def test_completed_parameter_with_unpicklable_state(pending):
+    child = Branch(name='cached', rerun=True)
+    unused = copy(child)
+    assert gokart.build(child, scheduler='native', workers=1, reset_register=False) == 'cached'
+    vars(child)['callback'] = lambda: None
+    if pending:
+        other = Branch(name='fresh', rerun=True)
+        assert build_parallel(RepeatedParameter(name='reader', child=child, other=other)) == 'fresh'
+        assert other.complete()
+        assert other.make_target().load() == 'fresh'
+    else:
+        assert build_parallel(DynamicParameter(name='reader', child=child, other=unused)) == 'cached'
+    assert child.complete()
+    assert child.make_target().load() == 'cached'
+    assert not unused.complete()
+
+
+def test_mixed_yield_preserves_original_references():
+    cached = Branch(name='cached', rerun=True)
+    unused = copy(cached)
+    assert gokart.build(cached, scheduler='native', workers=1, reset_register=False) == 'cached'
+    pending = Branch(name='fresh', rerun=True)
+    parent = DynamicList(name='mixed', children=[unused, cached, pending])
+    assert build_parallel(parent) == 'cached,fresh'
+    assert cached.complete() and pending.complete()
+    assert Path('events').read_text().count('cached start') == 1
+    assert not unused.complete()
