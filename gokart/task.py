@@ -521,17 +521,17 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     def _get_required_task_outputs(self) -> FlattenableItems[RequiredTaskOutput] | None:
         # WHY: the key of an in-memory output looks like a file path (it may start with gs://), but nothing is stored there.
-        required_task_outputs = _drop_marked(
-            map_flattenable_items(
-                lambda task: map_flattenable_items(
-                    lambda output: (
-                        RequiredTaskOutput(task_name=task.get_task_family(), output_path=target_path(output)) if is_persistent_target(output) else _DROPPED
-                    ),
-                    task.output(),
+        def collect(task: TaskOnKart[Any] | None) -> FlattenableItems[object]:
+            if task is None:
+                return _DROPPED
+            return map_flattenable_items(
+                lambda output: (
+                    RequiredTaskOutput(task_name=task.get_task_family(), output_path=target_path(output)) if is_persistent_target(output) else _DROPPED
                 ),
-                self.requires(),
+                task.output(),
             )
-        )
+
+        required_task_outputs = _drop_marked(map_flattenable_items(collect, self.requires()))
         return None if required_task_outputs is _DROPPED else required_task_outputs
 
     @staticmethod

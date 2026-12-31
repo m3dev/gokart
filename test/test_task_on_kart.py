@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import os
 import pathlib
 import pickle
@@ -24,7 +25,7 @@ from luigi.util import inherits
 import gokart
 from gokart.file_processor import XmlFileProcessor
 from gokart.parameter import ListTaskInstanceParameter, TaskInstanceParameter
-from gokart.target import ModelTarget, SingleFileTarget, TargetOnKart
+from gokart.target import ModelTarget, SingleFileTarget, TargetOnKart, make_target
 from gokart.task import EmptyDumpError
 
 
@@ -946,6 +947,56 @@ class LoadTaskListTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'should be in requires method'):
                 load([first, second])
             self.assertEqual(reader.requires_calls, 2)
+
+
+@pytest.mark.parametrize('case', ['none', 'all_missing', 'mixed', 'present'])
+def test_dump_gcs_with_optional_requirements(gcs_bucket, case):
+    from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
+
+    task = _DummyTask()
+    required_task = _DummyTaskA()
+
+    required_path = f'gs://{gcs_bucket}/required.pkl'
+    required_target = make_target(file_path=required_path)
+    required_task.output = Mock(return_value=required_target)
+
+    requirements: Any = None
+    expected = None
+
+    dependency = {
+        '__gokart_task_name': required_task.get_task_family(),
+        '__gokart_output_path': required_path,
+    }
+
+    if case == 'all_missing':
+        requirements = {'optional': [None, {'inner': None}]}
+    elif case == 'mixed':
+        requirements = {'optional': None, 'required': [None, required_task]}
+        expected = {'required': [dependency]}
+    elif case == 'present':
+        requirements = {'required': [required_task]}
+        expected = {'required': [dependency]}
+
+    if expected is not None:
+        required_target.dump(1)
+
+    task.requires = Mock(return_value=requirements)
+
+    target = make_target(file_path=f'gs://{gcs_bucket}/result.pkl')
+    task.output = Mock(return_value=target)
+
+    task.dump(42)
+
+    assert target.load() == 42
+
+    blob = storage.Client().bucket(gcs_bucket).get_blob('result.pkl')
+    assert blob is not None
+    metadata = blob.metadata or {}
+
+    if expected is None:
+        assert '__required_task_outputs' not in metadata
+    else:
+        assert json.loads(metadata['__required_task_outputs']) == expected
 
 
 if __name__ == '__main__':
