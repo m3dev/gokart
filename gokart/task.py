@@ -35,10 +35,10 @@ from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, T
 from gokart.required_task_output import RequiredTaskOutput
 from gokart.target import (
     TargetOnKart,
-    has_target_path,
     is_persistent_target,
     make_model_target,
     make_target,
+    optional_target_path,
     target_last_modification_time,
     target_path,
 )
@@ -639,7 +639,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
 
     @_event_handler(luigi.Event.SUCCESS)
     def _dump_task_log(self):
-        self.task_log['file_path'] = [target_path(target) for target in flatten(self.output()) if has_target_path(target)]
+        self.task_log['file_path'] = [path for target in flatten(self.output()) if (path := optional_target_path(target)) is not None]
         if self._should_dump_supplementary_log_files():
             self.dump(self.task_log, self._get_task_log_target())
 
