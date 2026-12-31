@@ -223,6 +223,44 @@ class Dynamic(Branch):
         self.dump(self.name)
 
 
+class CompletionProbe(Branch):
+    def complete(self):
+        if self.name == 'registration' or (self.name == 'runtime' and Path('checked').exists()):
+            raise ValueError('completion failed')
+        Path('checked').touch()
+        self.record('check')
+        return super().complete()
+
+    def run(self):
+        child = Branch(name='child')
+
+        def custom_complete(check):
+            done = check(child)
+            self.record(f'child-{done}')
+            return done
+
+        target = yield DynamicRequirements(child, custom_complete=custom_complete)
+        self.dump(target.load())
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_native_completion_without_luigi_cache_helper(monkeypatch, workers):
+    monkeypatch.delattr('luigi.worker.check_complete_cached', raising=False)
+    task = CompletionProbe(name='probe')
+    assert gokart.build(task, scheduler='native', workers=workers, reset_register=False) == 'child'
+    events = [line.split()[1] for line in Path('events').read_text().splitlines()]
+    assert events[:5] == ['check', 'check', 'child-False', 'start', 'end']
+    assert events[5:] == (['check', 'child-True'] if workers == 1 else ['child-True'])
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+@pytest.mark.parametrize(('name', 'status'), [('registration', luigi.LuigiStatusCode.SCHEDULING_FAILED), ('runtime', luigi.LuigiStatusCode.FAILED)])
+def test_native_completion_error(workers, name, status):
+    with pytest.raises(GokartBuildError) as exc:
+        gokart.build(CompletionProbe(name=name), scheduler='native', workers=workers, reset_register=False)
+    assert exc.value.status == status
+
+
 class Hidden(Dynamic):
     def run(self):
         return super().run()
