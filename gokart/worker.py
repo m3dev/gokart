@@ -240,6 +240,10 @@ class GetWorkResponse(NamedTuple):
     worker_state: str
 
 
+def _native_complete(task: Task) -> bool:
+    return task.complete()
+
+
 class TaskProcess(_ForkProcess):
     """Wrap all task execution in this class.
 
@@ -294,8 +298,9 @@ class TaskProcess(_ForkProcess):
         self.completed_parameters: set[int] = set()
         self.wait_for_yield: Callable[[Task], bool] | None = None
 
-        # completeness check using the cache
-        self.check_complete: Callable[[Task], bool] = functools.partial(cast(Any, luigi.worker).check_complete_cached, completion_cache=task_completion_cache)
+        self.check_complete: Callable[[Task], bool] = (
+            _native_complete if local_requirements else functools.partial(cast(Any, luigi.worker).check_complete_cached, completion_cache=task_completion_cache)
+        )
 
     def _check_runtime_complete(self, task: Task) -> bool:
         if not self.consumed_reruns:
@@ -656,7 +661,7 @@ class gokart_worker(luigi.Config):
     )
 
 
-def _check_complete(task: Task, out_queue: Any, completion_cache: Any) -> None:
+def _check_complete(task: Task, out_queue: Any, completion_cache: Any, native: bool = False) -> None:
     """Same as luigi.worker.check_complete, but puts the task_id instead of the task.
 
     WHY: With parallel_scheduling, complete() runs on an unpickled copy of the task. Worker.add looks the task_id up so that
@@ -665,7 +670,7 @@ def _check_complete(task: Task, out_queue: Any, completion_cache: Any) -> None:
     """
     is_complete: bool | luigi.worker.TracebackWrapper
     try:
-        is_complete = cast(Any, luigi.worker).check_complete_cached(task, completion_cache)
+        is_complete = _native_complete(task) if native else cast(Any, luigi.worker).check_complete_cached(task, completion_cache)
     except Exception:
         is_complete = luigi.worker.TracebackWrapper(traceback.format_exc())
     out_queue.put((task.task_id, is_complete))
@@ -1112,7 +1117,7 @@ class Worker:
             queue.put((task.task_id, False))
             return
         if not multiprocess:
-            pool.apply_async(_check_complete, [task, queue, self._task_completion_cache])
+            pool.apply_async(_check_complete, [task, queue, self._task_completion_cache, isinstance(self._scheduler, NativeScheduler)])
             return
 
         # WHY: Pickle here rather than leave it to multiprocessing.Pool. A task that Pool fails to pickle or unpickle
