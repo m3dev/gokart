@@ -236,6 +236,19 @@ class S3TargetTest(unittest.TestCase):
             target.last_modification_time()
 
     @mock_aws
+    def test_save_and_load_npz_on_s3(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+
+        obj = np.arange(12, dtype=np.float32).reshape(3, 4)
+        target = make_target(file_path='s3://test/array.npz', unique_id=None)
+
+        target.dump(obj)
+        loaded = target.load()
+
+        np.testing.assert_array_equal(loaded, obj)
+
+    @mock_aws
     def test_save_on_s3_feather(self):
         conn = boto3.resource('s3', region_name='us-east-1')
         conn.create_bucket(Bucket='test')
