@@ -23,7 +23,9 @@ def import_s3_dependency(module_name: str) -> ModuleType:
 
 
 class S3Config(luigi.Config):
+    #: Name of the environment variable that holds the AWS access key id.
     aws_access_key_id_name: luigi.Parameter[str] = luigi.Parameter(default='AWS_ACCESS_KEY_ID', description='AWS access key id environment variable.')
+    #: Name of the environment variable that holds the AWS secret access key.
     aws_secret_access_key_name: luigi.Parameter[str] = luigi.Parameter(
         default='AWS_SECRET_ACCESS_KEY', description='AWS secret access key environment variable.'
     )
