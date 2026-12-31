@@ -28,7 +28,7 @@ from gokart.conflict_prevention_lock.lock_config import (
     uses_object_storage_lock,
 )
 from gokart.conflict_prevention_lock.redis_import import import_redis
-from gokart.file_processor import FileProcessor, make_file_processor
+from gokart.file_processor import FileProcessor, FileProcessorProtocol, make_file_processor
 from gokart.in_memory.target import make_in_memory_target
 from gokart.pandas_type_config import PandasTypeConfigMap
 from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, TaskInstanceParameter
@@ -353,7 +353,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
         return cls(**new_k)
 
     def make_target(
-        self, relative_file_path: str | None = None, use_unique_id: bool = True, processor: FileProcessor | None = None, persist: bool = True
+        self, relative_file_path: str | None = None, use_unique_id: bool = True, processor: FileProcessorProtocol | None = None, persist: bool = True
     ) -> TargetOnKart:
         """
         Make output target.

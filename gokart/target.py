@@ -14,7 +14,7 @@ from typing import Any, cast
 import luigi
 
 from gokart._gcs import GCSTarget, build_task_state_labels, needs_task_state_labels
-from gokart.file_processor import FileProcessor, make_file_processor
+from gokart.file_processor import FileProcessorProtocol, make_file_processor
 from gokart.object_storage import ObjectStorage
 from gokart.required_task_output import RequiredTaskOutput
 from gokart.utils import FlattenableItems
@@ -95,7 +95,7 @@ class SingleFileTarget(TargetOnKart):
     def __init__(
         self,
         target: luigi.target.FileSystemTarget,
-        processor: FileProcessor,
+        processor: FileProcessorProtocol,
     ) -> None:
         self._target = target
         self._processor = processor
@@ -233,7 +233,9 @@ def target_last_modification_time(target: luigi.Target) -> datetime:
     return _get_last_modification_time(target_path(target))
 
 
-def _make_file_system_target(file_path: str, processor: FileProcessor | None = None, store_index_in_feather: bool = True) -> luigi.target.FileSystemTarget:
+def _make_file_system_target(
+    file_path: str, processor: FileProcessorProtocol | None = None, store_index_in_feather: bool = True
+) -> luigi.target.FileSystemTarget:
     processor = processor or make_file_processor(file_path, store_index_in_feather=store_index_in_feather)
     if ObjectStorage.if_object_storage_path(file_path):
         return ObjectStorage.get_object_storage_target(file_path, processor.format())
@@ -257,7 +259,7 @@ def _get_last_modification_time(path: str) -> datetime:
 def make_target(
     file_path: str,
     unique_id: str | None = None,
-    processor: FileProcessor | None = None,
+    processor: FileProcessorProtocol | None = None,
     # Keyword-only, because the fourth positional argument used to be task_lock_params, which would otherwise be taken as store_index_in_feather silently.
     *,
     store_index_in_feather: bool = True,

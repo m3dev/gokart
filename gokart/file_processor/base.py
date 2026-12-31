@@ -9,14 +9,14 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from io import BytesIO
 from logging import getLogger
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 import dill  # pyright: ignore[reportMissingTypeStubs]
 import luigi
 import luigi.format
 import numpy as np
 
-from gokart.utils import load_dill_with_pandas_backward_compatibility
+from gokart.utils import ReadableFileLike, WritableFileLike, load_dill_with_pandas_backward_compatibility
 
 logger = getLogger(__name__)
 
@@ -49,15 +49,24 @@ def _write_all(file: Any) -> Generator[Any]:
     buffered.flush()
 
 
-class FileProcessor:
-    @abstractmethod
-    def format(self) -> Any: ...
+class FileProcessorProtocol(Protocol):
+    """The contract of a file processor, which any object with these methods satisfies without inheriting from FileProcessor."""
 
     @abstractmethod
-    def load(self, file: Any) -> Any: ...
+    def format(self) -> luigi.format.Format | None: ...  # None selects the default text format of luigi
 
     @abstractmethod
-    def dump(self, obj: Any, file: Any) -> None: ...
+    def load(self, file: ReadableFileLike) -> Any: ...
+
+    @abstractmethod
+    def dump(self, obj: Any, file: WritableFileLike) -> None: ...
+
+
+class FileProcessor(FileProcessorProtocol):
+    """Base class of the built-in file processors.
+
+    Instantiating a subclass that does not implement format, load and dump raises TypeError.
+    """
 
 
 class BinaryFileProcessor(FileProcessor):

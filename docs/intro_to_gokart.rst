@@ -100,7 +100,7 @@ How to running task
 
 Gokart has ``run`` and ``build`` methods for running task. Each has a different purpose.
 
-- ``gokart.run``: uses arguments on the shell. return retcode.
+- ``gokart.run``: uses arguments on the shell. On normal completion, ``gokart.run()`` passes the status code to ``sys.exit()``, so it does not return it.
 - ``gokart.build``: uses inline code on jupyter notebook, IPython, and more. return task output.
 
 
@@ -112,7 +112,7 @@ Gokart has ``run`` and ``build`` methods for running task. Each has a different 
 gokart.run
 ~~~~~~~~~~
 
-The :func:`~gokart.run` is running on shell.
+The :func:`gokart.run.run` (documented under the `gokart.run` module; call it as ``gokart.run()``) is running on shell.
 
 .. code:: python
 
