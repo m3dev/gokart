@@ -18,6 +18,8 @@ from luigi import scheduler as luigi_scheduler
 from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import GokartBuildError as GokartBuildError  # noqa: PLC0414
 from gokart.in_memory.repository import in_memory_scope
 from gokart.object_storage import ObjectStorage
 from gokart.pandas_type_config import PandasTypeConfig
@@ -50,25 +52,6 @@ class LoggerConfig:
     def __exit__(self, exception_type: type[BaseException] | None, exception_value: BaseException | None, traceback: TracebackType | None):
         logging.disable(self.default_disable_level)
         self.logger.setLevel(self.default_level)
-
-
-class GokartBuildError(Exception):
-    """Raised when ``gokart.build`` failed. This exception contains raised exceptions in the task execution.
-
-    ``raised_exceptions`` holds the exceptions of failed task runs. ``status`` is the ``luigi.LuigiStatusCode`` of the build and is the authoritative signal:
-    for ``MISSING_EXT`` / ``NOT_RUN`` / ``SCHEDULING_FAILED`` no task run failed, so ``raised_exceptions`` has nothing for them.
-    ``status`` can also be ``SUCCESS_WITH_RETRY``: every failed task succeeded on a retry, but the requested task still did not complete.
-    """
-
-    def __init__(self, message: str, raised_exceptions: dict[str, list[Exception]], status: LuigiStatusCode | None = None) -> None:
-        super().__init__(message)
-        self.raised_exceptions = raised_exceptions
-        self.status = status
-
-    def __reduce__(self) -> tuple[Any, ...]:
-        # WHY: Exception.__reduce__ rebuilds the error as cls(*self.args), which lacks the required raised_exceptions.
-        # Then the error can't be sent back from a multiprocessing worker. __dict__ keeps the other attributes.
-        return (self.__class__, (*self.args, self.raised_exceptions), self.__dict__)
 
 
 class WorkerProtocol(Protocol):

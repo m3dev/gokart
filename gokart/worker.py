@@ -68,6 +68,9 @@ from luigi.task_status import DISABLED, DONE, FAILED, PENDING, RUNNING, UNKNOWN
 
 from gokart.conflict_prevention_lock.lock_config import LOCK_EXTEND_SECONDS
 from gokart.conflict_prevention_lock.run_lock import RunLock, RunLockHeartbeat, make_run_lock
+
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import ChildProcessTaskError as ChildProcessTaskError  # noqa: PLC0414
 from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
@@ -94,23 +97,6 @@ fork_lock = threading.Lock()
 # unscientifically just set the final value to a floating point number that
 # "worked for me".
 _WAIT_INTERVAL_EPS = 0.00001
-
-
-class ChildProcessTaskError(Exception):
-    """Stands in for a task exception that was raised in a worker process and could not be sent back to the parent by pickle.
-
-    It keeps the original exception's type name, message and traceback as strings.
-    """
-
-    def __init__(self, type_name: str, message: str, traceback: str) -> None:
-        # WHY: all fields go in args so that the default Exception.__reduce__ can pickle this error.
-        super().__init__(type_name, message, traceback)
-        self.type_name = type_name
-        self.message = message
-        self.traceback = traceback
-
-    def __str__(self) -> str:
-        return f'{self.type_name}: {self.message}'
 
 
 class _ExceptionFromChildProcess(NamedTuple):
