@@ -79,7 +79,7 @@ from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, T
 from gokart.scheduler.incremental import LocalDispatch
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
-from gokart.task import TaskOnKart, yield_rerun_scope
+from gokart.task import TaskOnKart, track_output_inputs, yield_rerun_scope
 
 if TYPE_CHECKING:
     import psutil
@@ -291,6 +291,7 @@ class TaskProcess(_ForkProcess):
         self.consumed_reruns: set[str] = set()
         self.observed_reruns: set[str] = set()
         self.rerun_parameters: dict[int, TaskOnKart[Any]] = {}
+        self.completed_parameters: dict[int, TaskOnKart[Any]] = {}
         self.wait_for_yield: Callable[[Task], bool] | None = None
 
         # completeness check using the cache
@@ -346,7 +347,13 @@ class TaskProcess(_ForkProcess):
             if blocked(probing=True):
                 return False
             raise
-        return not blocked(probing=not complete) and complete
+        if blocked(probing=not complete) or not complete:
+            return False
+        for task in tasks:
+            parameter = self.rerun_parameters.get(id(task))
+            if parameter is not None and parameter is task and not parameter._rerun_state:  # pyright: ignore[reportPrivateUsage]
+                self.completed_parameters[id(task)] = parameter
+        return True
 
     def _run_get_new_deps(self) -> _Requirements | None:
         if self.restarting:
@@ -382,7 +389,17 @@ class TaskProcess(_ForkProcess):
             if not isinstance(requires, DynamicRequirements):
                 requires = DynamicRequirements(requires)
 
-            if not self._yield_complete(requires):
+            inputs: list[Task] = []
+            with track_output_inputs(inputs) if self.wait_for_yield is not None else contextlib.nullcontext():
+                complete = self._yield_complete(requires)
+                if complete:
+                    next_send = cast(Any, requires.paths)
+            if complete and self.wait_for_yield is not None:
+                for dependency in inputs:
+                    if self.wait_for_yield(dependency):
+                        complete = False
+
+            if not complete:
                 tasks = cast(list[Task], cast(Any, requires).flat_requirements)
                 if self.check_yield is not None:
                     self.check_yield(self.task.task_id, position, tasks)
@@ -391,8 +408,6 @@ class TaskProcess(_ForkProcess):
                     return tasks
                 return [(t.task_module, t.task_family, cast(dict[str, str], t.to_str_params())) for t in tasks]
 
-            # get the next generator result
-            next_send = cast(Any, requires.paths)
             position += 1
 
     def run(self) -> None:
@@ -483,6 +498,7 @@ class TaskProcess(_ForkProcess):
             requested = _rerun_parameters(cast(list[Task], result[4] or []))
             # Pickle these references with the result so they alias the exact tasks checked by the parent.
             yielded = {key: child for key, child in requested.items() if self.rerun_parameters.get(key) is child}
+            yielded.update(self.completed_parameters)
             payload = pickle.dumps((result, self.yield_position, self.observed_reruns, self.ran, yielded))
         except Exception as ex:
             error = result[-1] or _ExceptionFromChildProcess.from_exception(ex)
@@ -1471,7 +1487,7 @@ class Worker:
                     blockers.add(dep.task_id)
                 elif observed is None:
                     return True
-                if observed is not None and getattr(dep, 'rerun', False):
+                if observed is not None and isinstance(dep, TaskOnKart) and dep.rerun:
                     observed.add(dep.task_id)
                 blocked = True
                 continue
@@ -1774,6 +1790,8 @@ class Worker:
                 self._yield_attempts.pop(task_id, None)
             self._release_run_lock(task_id)
             if status == DONE:
+                if self._yielded_parameters:
+                    self._propagate_reruns()
                 self._release_in_memory_outputs(task_id)
 
             # re-add task to reschedule missing dependencies
@@ -1893,14 +1911,17 @@ class Worker:
             logger.debug('Shut down Worker, %d more tasks to go', len(self._running_tasks))
             self._handle_next_task()
 
+        self._propagate_reruns()
+        self._joined_reruns.clear()
+        self._yielded_parameters.clear()
+        return self.run_succeeded
+
+    def _propagate_reruns(self) -> None:
         # An inner yield consumes the copy that links its parent to the original reference.
         for original, requested in reversed(self._yielded_parameters):
             joined = self._joined_reruns.get(id(requested)) is requested
             if original.task_id in self._consumed_reruns and (joined or not requested._rerun_state):  # pyright: ignore[reportPrivateUsage]
                 original._rerun_state = False  # pyright: ignore[reportPrivateUsage]
-        self._joined_reruns.clear()
-        self._yielded_parameters.clear()
-        return self.run_succeeded
 
     def _handle_rpc_message(self, message: RpcMessage) -> None:
         logger.info(f'Worker {self._id} got message {message}')

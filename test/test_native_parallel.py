@@ -553,11 +553,16 @@ class WrappedReader(Branch):
         while not Path('events').exists():
             assert time.monotonic() < deadline
             time.sleep(0.01)
+        if self.name in ('custom', 'cached_paths'):
+            req: Any = DynamicRequirements(PassThrough(name='forward'), custom_complete=lambda _: self.name == 'custom' or req.paths.exists())
+            target = yield req
+            self.dump(target.load())
+            return
         yield WriterWrapper() if self.name == 'wrapper' else PassThrough(name='forward')
         self.dump('unexpected')
 
 
-@pytest.mark.parametrize('name', ['wrapper', 'forward'])
+@pytest.mark.parametrize('name', ['wrapper', 'forward', 'custom', 'cached_paths'])
 def test_yield_wrapper_waits_for_success(name):
     reader = WrappedReader(name=name)
     with Worker(scheduler=NativeScheduler(), worker_processes=2) as worker:
@@ -1235,3 +1240,79 @@ class SerialJoin(Branch):
 
 def test_serial_join_does_not_inspect_rerun():
     assert gokart.build(SerialJoin(name='serial'), scheduler='native', workers=1, reset_register=False) == 'ready'
+
+
+class Downstream(Branch):
+    parent: gokart.TaskInstanceParameter[DynamicParameter] = gokart.TaskInstanceParameter()
+
+    def requires(self):
+        return self.parent
+
+    def run(self):
+        assert self.parent.child.complete()
+        self.dump(self.parent.child.make_target().load())
+
+
+def test_dynamic_parameter_consumed_before_downstream_fork():
+    child = Branch(name='fresh', rerun=True)
+    parent = DynamicParameter(name='reader', child=child, other=copy(child))
+    assert build_parallel(Downstream(name='downstream', parent=parent)) == 'fresh'
+    assert child.complete()
+    assert not parent.other.complete()
+
+
+def test_parallel_join_does_not_inspect_plain_rerun():
+    with Worker(scheduler=NativeScheduler(), worker_processes=2) as worker:
+        assert worker.add(PlainDependency())
+        writer = worker._get_work().task_id
+        assert writer is not None
+        worker._run_task(writer)
+        deadline = time.monotonic() + 3
+        while not Path('plain').exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        reader = SerialJoin(name='parallel')
+        assert worker.add(reader)
+        assert worker._get_work().task_id == reader.task_id
+        worker._run_task(reader.task_id)
+        worker._running_tasks[reader.task_id].join(timeout=3)
+        assert worker.run()
+    assert reader.make_target().load() == 'ready'
+
+
+class CountedRequirements(DynamicRequirements):
+    @property
+    def paths(self) -> Any:
+        with Path('lookups').open('a') as stream:
+            print('paths', file=stream)
+        return super().paths
+
+
+class ReadPaths(Branch):
+    def run(self):
+        child = Branch(name='cached')
+        target = yield CountedRequirements(child, custom_complete=(lambda _: True) if self.name == 'custom' else None)
+        self.dump(target.load())
+
+
+@pytest.mark.parametrize('name', ['default', 'custom'])
+def test_yield_resolves_paths_once(name):
+    Branch(name='cached').dump('ready')
+    assert build_parallel(ReadPaths(name=name)) == 'ready'
+    assert Path('lookups').read_text().splitlines() == ['paths']
+
+
+class RepeatedParameter(DynamicParameter):
+    def run(self):
+        yield self.child
+        target = yield self.other
+        self.dump(target.load())
+
+
+def test_completed_yield_syncs_only_consumed_parameters():
+    child = Branch(name='fresh', rerun=True)
+    other = copy(child)
+    untouched = copy(child)
+    assert build_parallel(RepeatedParameter(name='reader', child=child, other=other)) == 'fresh'
+    assert child.complete() and other.complete()
+    assert not untouched.complete()

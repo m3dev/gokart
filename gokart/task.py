@@ -79,6 +79,15 @@ def yield_rerun_scope(consumed: set[str], *, in_child: bool, unfinished: Callabl
         _yield_reruns.reset(token)
 
 
+@contextmanager
+def track_output_inputs(inputs: list[luigi.Task]) -> Generator[None]:
+    token = _output_inputs.set(inputs)
+    try:
+        yield
+    finally:
+        _output_inputs.reset(token)
+
+
 def _tracked_paths(required: Any, inputs: list[luigi.Task]) -> Any:
     if isinstance(required, luigi.Task):
         inputs.append(required)
@@ -308,11 +317,8 @@ class TaskOnKart(luigi.Task, Generic[T]):
         inputs_used: list[luigi.Task] | None = None
         if unfinished is not None:
             inputs_used = []
-            token = _output_inputs.set(inputs_used)
-            try:
+            with track_output_inputs(inputs_used):
                 outputs = flatten(self.output())
-            finally:
-                _output_inputs.reset(token)
             if any(map(unfinished, inputs_used)):
                 return False
         else:
