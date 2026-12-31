@@ -6,7 +6,9 @@ from pathlib import Path
 import luigi
 
 import gokart
+from gokart.build import TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, process_task_info
 from gokart.required_task_output import RequiredTaskOutput
+from gokart.tree.task_info import make_task_info_as_table
 from gokart.tree.task_info_formatter import make_task_info_tree
 
 
@@ -97,3 +99,51 @@ class TestTaskLog:
         task = _LocalTargetTask(path=path, workspace_directory=str(tmp_path / 'resources'))
         gokart.build(task, reset_register=False, return_value=False)
         assert task.load(task._get_task_log_target())['file_path'] == [path]
+
+
+class _PathlessTarget(luigi.Target):
+    def exists(self) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return True
+
+
+class _PathlessOutputTask(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def output(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        return _PathlessTarget()
+
+    def run(self):
+        pass
+
+
+class _PathlessDownstreamTask(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+
+    def requires(self):
+        return _PathlessOutputTask()
+
+    def output(self):
+        return self.make_target('downstream.pkl')
+
+    def run(self):
+        self.dump('downstream')
+
+
+class TestPathlessTarget:
+    def test_task_info_tree_skips_target_without_path(self, tmp_path: Path) -> None:
+        task = _PathlessDownstreamTask(workspace_directory=str(tmp_path))
+        assert make_task_info_tree(task).children_task_infos[0].output_paths == []
+
+    def test_task_info_table_skips_target_without_path(self, tmp_path: Path) -> None:
+        task = _PathlessDownstreamTask(workspace_directory=str(tmp_path))
+        table = make_task_info_as_table(task)
+        assert table.loc[table['name'] == '_PathlessOutputTask', 'output_paths'].tolist() == [[]]
+
+    def test_process_task_info_table_print(self, tmp_path: Path) -> None:
+        task = _PathlessDownstreamTask(workspace_directory=str(tmp_path))
+        process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.PRINT))
+
+    def test_file_path_of_task_log_skips_target_without_path(self, tmp_path: Path) -> None:
+        task = _PathlessOutputTask(workspace_directory=str(tmp_path))
+        task._dump_task_log()
+        assert task.task_log['file_path'] == []
