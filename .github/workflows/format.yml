@@ -23,6 +23,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7.0.1
+    - name: Check tracked paths and blobs for invisible Unicode
+      run: |
+        python3 -I .github/scripts/check_unicode.py
+        python3 -I .github/scripts/test_unicode.py
     - name: Set up the latest version of uv
       uses: astral-sh/setup-uv@v10.4.2
       with:
