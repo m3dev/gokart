@@ -151,4 +151,4 @@ Module contents
     :members:
     :undoc-members:
     :show-inheritance:
-    :exclude-members: TaskOnKart
+    :exclude-members: TaskOnKart, run
