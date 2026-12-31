@@ -33,6 +33,20 @@ class UnicodeCheckTest(unittest.TestCase):
         for column, char in enumerate(chars, 2):
             self.assertIn(f"'file':2:{column}: U+{ord(char):04X}", output)
 
+    def test_private_use(self):
+        chars = '\ue000\uf000\uf8ff\U000f0000\U000f8000\U000ffffd\U00100000\U00108000\U0010fffd'
+        (self.root / chars).write_text(chars, encoding='utf-8')
+        output = self.scan().splitlines()
+        for column, char in enumerate(chars, 1):
+            location = f'{chars!a}:1:{column}: U+{ord(char):04X}'
+            self.assertIn(f'path {location}', output)
+            self.assertIn(location, output)
+
+    def test_outside_private_use(self):
+        chars = 'A文\ud7ff\uf900\U000effff\U000ffffe\U000fffff\U0010fffe'
+        (self.root / chars).write_text(chars, encoding='utf-8')
+        self.scan(0)
+
     def test_path_and_link(self):
         (self.root / 'a\n\t\u200d').symlink_to('x\ufe0f')
         output = self.scan()
