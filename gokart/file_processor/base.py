@@ -16,7 +16,7 @@ import luigi
 import luigi.format
 import numpy as np
 
-from gokart.utils import FileLike, WritableFileLike, load_dill_with_pandas_backward_compatibility
+from gokart.utils import ReadableFileLike, WritableFileLike, load_dill_with_pandas_backward_compatibility
 
 logger = getLogger(__name__)
 
@@ -56,7 +56,7 @@ class FileProcessorProtocol(Protocol):
     def format(self) -> luigi.format.Format | None: ...  # None selects the default text format of luigi
 
     @abstractmethod
-    def load(self, file: FileLike) -> Any: ...
+    def load(self, file: ReadableFileLike) -> Any: ...
 
     @abstractmethod
     def dump(self, obj: Any, file: WritableFileLike) -> None: ...

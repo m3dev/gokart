@@ -50,7 +50,7 @@ class TestProtocolConformance:
 import luigi.format
 from gokart.file_processor import FileProcessorProtocol, make_file_processor
 from gokart.target import make_target
-from gokart.utils import FileLike, WritableFileLike
+from gokart.utils import ReadableFileLike, WritableFileLike
 from gokart.zip_client import LocalZipClient, ZipClientProtocol
 from gokart.s3_zip_client import S3ZipClient
 from gokart.gcs_zip_client import GCSZipClient
@@ -60,7 +60,7 @@ class DuckProcessor:
     def format(self) -> luigi.format.Format:
         return luigi.format.Nop
 
-    def load(self, file: FileLike) -> object:
+    def load(self, file: ReadableFileLike) -> object:
         return file.read()
 
     def dump(self, obj: object, file: WritableFileLike) -> None: ...
@@ -92,3 +92,57 @@ class Bad:
 p: FileProcessorProtocol = Bad()
 """
         assert run_pyright(code) != []
+
+
+class TestReviewRegressions:
+    def test_factory_return_types_are_the_concrete_base_classes(self):
+        code = """
+from gokart.file_processor import FileProcessor, make_file_processor
+from gokart.object_storage import ObjectStorage
+from gokart.zip_client import ZipClient
+from gokart.zip_client_util import make_zip_client
+
+a: FileProcessor = make_file_processor('a.csv')
+b: ZipClient = make_zip_client('a.zip', 'dir')
+c: ZipClient = ObjectStorage.get_zip_client('s3://a/b.zip', 'dir')
+"""
+        assert run_pyright(code) == []
+
+    def test_decode_on_text_or_binary_reader_is_rejected_by_pyright(self):
+        code = """
+from typing import Any
+from gokart.file_processor import FileProcessor
+from gokart.utils import ReadableFileLike
+
+
+class Decoding(FileProcessor):
+    def format(self) -> None:
+        return None
+
+    def load(self, file: ReadableFileLike) -> Any:
+        return file.read().decode()
+
+    def dump(self, obj: Any, file: Any) -> None: ...
+"""
+        assert run_pyright(code) != []
+
+    @pytest.mark.parametrize('fmt', ['none', 'nop'])
+    def test_round_trip_through_local_target(self, tmp_path, fmt):
+        import luigi.format
+
+        from gokart.target import make_target
+
+        class _Processor:
+            def format(self):
+                return None if fmt == 'none' else luigi.format.Nop
+
+            def load(self, file):
+                data = file.read()
+                return data if isinstance(data, str) else data.decode()
+
+            def dump(self, obj, file):
+                file.write(obj if fmt == 'none' else obj.encode())
+
+        target = make_target(str(tmp_path / 'a.txt'), processor=_Processor())
+        target.dump('hello')
+        assert target.load() == 'hello'

@@ -23,6 +23,12 @@ class FileLike(Protocol):
     def tell(self) -> int: ...
 
 
+class ReadableFileLike(Protocol):
+    """What a file processor gets to load from: luigi hands over str for a text format (format() is None) and bytes for a binary one (e.g. Nop)."""
+
+    def read(self, n: int = ..., /) -> str | bytes: ...
+
+
 class WritableFileLike(Protocol):
     """What a file processor needs from the stream it dumps to. The data is bytes or str, depending on the luigi format of the processor."""
 

@@ -7,7 +7,7 @@ from typing import Any, cast
 import luigi
 from luigi.format import Format
 
-from gokart.zip_client import ZipClientProtocol
+from gokart.zip_client import ZipClient
 
 object_storage_path_prefix = ['s3://', 'gs://']
 
@@ -67,7 +67,7 @@ class ObjectStorage:
             raise ValueError(f'{path} is not an object storage path')
 
     @staticmethod
-    def get_zip_client(file_path: str, temporary_directory: str) -> ZipClientProtocol:
+    def get_zip_client(file_path: str, temporary_directory: str) -> ZipClient:
         if file_path.startswith('s3://'):
             from gokart.s3_zip_client import S3ZipClient
 

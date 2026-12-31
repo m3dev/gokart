@@ -46,8 +46,8 @@ class _BackendDispatchProcessor(FileProcessor):
     def __init__(
         self,
         dataframe_type: DataFrameType,
-        pandas_impl: Callable[[], FileProcessorProtocol],
-        polars_impl: Callable[[bool], FileProcessorProtocol],
+        pandas_impl: Callable[[], FileProcessor],
+        polars_impl: Callable[[bool], FileProcessor],
     ) -> None:
         if dataframe_type in ('polars', 'polars-lazy'):
             self._impl = polars_impl(dataframe_type == 'polars-lazy')
@@ -158,10 +158,10 @@ class FeatherFileProcessor(_BackendDispatchProcessor):
         )
 
 
-def make_file_processor(file_path: str, store_index_in_feather: bool = True, *, dataframe_type: DataFrameType = 'pandas') -> FileProcessorProtocol:
+def make_file_processor(file_path: str, store_index_in_feather: bool = True, *, dataframe_type: DataFrameType = 'pandas') -> FileProcessor:
     """Create a file processor based on file extension with default parameters."""
     # WHY: factories, so that only the processor for the extension is created: creating the DataFrame processors requires pandas or polars.
-    extension2processor: dict[str, Callable[[], FileProcessorProtocol]] = {
+    extension2processor: dict[str, Callable[[], FileProcessor]] = {
         '.txt': TextFileProcessor,
         '.ini': TextFileProcessor,
         '.csv': partial(CsvFileProcessor, sep=',', dataframe_type=dataframe_type),

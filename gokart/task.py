@@ -28,7 +28,7 @@ from gokart.conflict_prevention_lock.lock_config import (
     uses_object_storage_lock,
 )
 from gokart.conflict_prevention_lock.redis_import import import_redis
-from gokart.file_processor import FileProcessorProtocol, make_file_processor
+from gokart.file_processor import FileProcessor, FileProcessorProtocol, make_file_processor
 from gokart.in_memory.target import make_in_memory_target
 from gokart.pandas_type_config import PandasTypeConfigMap
 from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, TaskInstanceParameter
@@ -381,7 +381,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
     def _has_redis_lock(self) -> bool:
         return self._lock_settings.host is not None and self._lock_settings.port is not None
 
-    def _create_processor_for_dataframe_type(self, file_path: str) -> FileProcessorProtocol:
+    def _create_processor_for_dataframe_type(self, file_path: str) -> FileProcessor:
         df_type = get_dataframe_type_from_task(self)
         return make_file_processor(file_path, dataframe_type=df_type, store_index_in_feather=self.store_index_in_feather)
 
