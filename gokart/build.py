@@ -3,6 +3,7 @@ from __future__ import annotations
 import enum
 import io
 import logging
+import os
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,13 +19,15 @@ from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
 from gokart.in_memory.repository import in_memory_scope
+from gokart.object_storage import ObjectStorage
 from gokart.pandas_type_config import PandasTypeConfig
 from gokart.scheduler.incremental import IncrementalScheduler
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, SchedulerProtocol
-from gokart.target import TargetOnKart
+from gokart.target import TargetOnKart, is_persistent_target, make_target, target_path
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
+from gokart.utils import flatten
 from gokart.worker import Worker
 
 T = TypeVar('T')
@@ -151,6 +154,38 @@ class TaskDumpConfig:
     output_type: TaskDumpOutputType = TaskDumpOutputType.NONE
 
 
+def _normalize_path(path: str) -> str:
+    # WHY: a local output may be spelled absolute while the dump path is relative (or goes through a symlink) yet name the same file.
+    if ObjectStorage.if_object_storage_path(path):
+        return path
+    return os.path.realpath(path)
+
+
+def _collect_output_paths(task: TaskOnKart[Any], visited: dict[int, TaskOnKart[Any]], paths: set[str]) -> None:
+    # WHY: keyed by instance, not task_id: instances differing only in an insignificant parameter such as workspace_directory share a task_id but have different outputs.
+    if id(task) in visited:
+        return
+    # WHY: the task is stored so that it stays alive and its id() cannot be reused by a later task (see TaskOnKart._complete_requirement).
+    visited[id(task)] = task
+    for output in flatten(task.output()):
+        # WHY: a plain luigi.Target may have no path at all (it only has exists()), so it cannot collide with a file.
+        if is_persistent_target(output) and hasattr(output, 'path'):
+            paths.add(_normalize_path(target_path(output)))
+    for dep in flatten(task.requires()):
+        _collect_output_paths(dep, visited, paths)
+
+
+def _make_task_info_dump_target(task: TaskOnKart[Any], file_name: str) -> TargetOnKart:
+    # WHY: built directly instead of via task.make_target(), which a subclass may override (e.g. with persist=False) and then fail outside the scheduler.
+    target = make_target(os.path.join(task.workspace_directory, 'log', 'task_info', file_name), unique_id=task.make_unique_id())
+    # WHY: the dump runs before scheduling, so writing over a task's output would make build() skip run() or clobber a cached result.
+    output_paths: set[str] = set()
+    _collect_output_paths(task, {}, output_paths)
+    if _normalize_path(target.path()) in output_paths:
+        raise ValueError(f'The task info dump path {target.path()} is also the output of a task in the tree. Change that output path to avoid overwriting it.')
+    return target
+
+
 def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = TaskDumpConfig()) -> None:
     match task_dump_config:
         case TaskDumpConfig(mode=TaskDumpMode.NONE, output_type=TaskDumpOutputType.NONE):
@@ -166,10 +201,10 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
             logger.info(output.read())
         case TaskDumpConfig(mode=TaskDumpMode.TREE, output_type=TaskDumpOutputType.DUMP):
             tree = make_task_info_as_tree_str(task)
-            TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.txt').dump(tree)
+            _make_task_info_dump_target(task, f'{type(task).__name__}.txt').dump(tree)
         case TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP):
             table = make_task_info_as_table(task)
-            TaskOnKart().make_target(f'log/task_info/{type(task).__name__}.pkl').dump(table)
+            _make_task_info_dump_target(task, f'{type(task).__name__}.pkl').dump(table)
         case _:
             raise ValueError(f'Unsupported TaskDumpConfig: {task_dump_config}')
 
