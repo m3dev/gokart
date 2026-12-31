@@ -139,3 +139,48 @@ class TestS3ZipClient(unittest.TestCase):
 
         with open(f'{out_directory}.zip') as f:
             self.assertEqual(f.read(), 'sibling')
+
+    @mock_aws
+    def test_make_archive_stages_next_to_temporary_directory_and_leaves_nothing(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        parent = os.path.join(self.temporary_directory, 'parent')
+        in_directory = os.path.join(parent, 'in')
+        os.makedirs(in_directory)
+        zip_client = S3ZipClient(file_path='s3://test/test.zip', temporary_directory=in_directory + '/')
+        staged_parents = []
+        original_put = zip_client._client.put
+
+        def spy_put(local_path, dest_path):
+            staged_parents.append(os.path.dirname(os.path.dirname(local_path)))
+            original_put(local_path, dest_path)
+
+        with mock.patch.object(zip_client._client, 'put', side_effect=spy_put):
+            zip_client.make_archive()
+
+        self.assertEqual(staged_parents, [parent])
+        self.assertEqual(os.listdir(parent), ['in'])
+
+    @mock_aws
+    def test_unpack_archive_stages_next_to_temporary_directory_and_leaves_nothing(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        in_directory = os.path.join(self.temporary_directory, 'in')
+        os.makedirs(in_directory)
+        S3ZipClient(file_path='s3://test/test.zip', temporary_directory=in_directory).make_archive()
+        parent = os.path.join(self.temporary_directory, 'parent')
+        out_directory = os.path.join(parent, 'out')
+        os.makedirs(parent)
+        zip_client = S3ZipClient(file_path='s3://test/test.zip', temporary_directory=out_directory + '/')
+        staged_parents = []
+        original_get = zip_client._client.get
+
+        def spy_get(source_path, local_path):
+            staged_parents.append(os.path.dirname(os.path.dirname(local_path)))
+            original_get(source_path, local_path)
+
+        with mock.patch.object(zip_client._client, 'get', side_effect=spy_get):
+            zip_client.unpack_archive()
+
+        self.assertEqual(staged_parents, [parent])
+        self.assertEqual(os.listdir(parent), ['out'])

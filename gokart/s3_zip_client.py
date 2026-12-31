@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 from typing import Any, cast
 
 from gokart.zip_client import ObjectStorageZipClient, unzip_file
@@ -22,7 +21,7 @@ class S3ZipClient(ObjectStorageZipClient):
 
     def unpack_archive(self) -> None:
         os.makedirs(self._temporary_directory, exist_ok=True)
-        with tempfile.TemporaryDirectory() as staging_directory:
+        with self._staging_directory() as staging_directory:
             archive_path = os.path.join(staging_directory, 'archive')
             self._client.get(self._file_path, archive_path)
             unzip_file(fp=archive_path, extract_dir=self._temporary_directory)

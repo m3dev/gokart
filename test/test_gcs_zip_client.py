@@ -58,3 +58,21 @@ class TestGCSZipClient:
         GCSZipClient(file_path=f'gs://{gcs_bucket}/model.zip', temporary_directory=str(in_directory)).make_archive()
 
         assert not (tmp_path / 'in.zip').exists()
+
+    def test_make_archive_stages_next_to_temporary_directory_and_leaves_nothing(self, gcs_bucket, tmp_path, monkeypatch):
+        parent = tmp_path / 'parent'
+        in_directory = parent / 'in'
+        in_directory.mkdir(parents=True)
+        client = GCSZipClient(file_path=f'gs://{gcs_bucket}/model.zip', temporary_directory=str(in_directory) + '/')
+        staged_parents = []
+        original_put = client._client.put
+
+        def spy_put(local_path, dest_path, metadata=None):
+            staged_parents.append(os.path.dirname(os.path.dirname(local_path)))
+            original_put(local_path, dest_path, metadata=metadata)
+
+        monkeypatch.setattr(client._client, 'put', spy_put)
+        client.make_archive()
+
+        assert staged_parents == [str(parent)]
+        assert os.listdir(parent) == ['in']
