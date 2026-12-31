@@ -9,6 +9,9 @@ from typing import Any
 
 from gokart._pandas import is_pandas_data_frame
 
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import InMemoryTargetError as InMemoryTargetError  # noqa: PLC0414
+
 from .data import InMemoryData
 
 
@@ -67,10 +70,6 @@ class InMemoryCacheRepository:
     @property
     def size(self) -> int:
         return len(self._cache)
-
-
-class InMemoryTargetError(Exception):
-    """Raised when InMemoryTarget is used in an unsupported way."""
 
 
 @dataclass

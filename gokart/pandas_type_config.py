@@ -9,14 +9,13 @@ from luigi.task_register import Register
 
 from gokart._pandas import is_pandas_data_frame
 
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import PandasTypeError as PandasTypeError  # noqa: PLC0414
+
 if TYPE_CHECKING:
     import pandas as pd
 
 logger = getLogger(__name__)
-
-
-class PandasTypeError(Exception):
-    """Raised when the type of the pandas DataFrame column is not as expected."""
 
 
 class PandasTypeConfig(luigi.Config):

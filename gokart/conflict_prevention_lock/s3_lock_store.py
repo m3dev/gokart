@@ -7,6 +7,9 @@ from typing import Any, TypeVar, cast
 
 from gokart.conflict_prevention_lock.object_storage_lock import ConditionalConflictError, StoredLock, lock_object_name
 
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import UnsupportedConditionalWritesError as UnsupportedConditionalWritesError  # noqa: PLC0414
+
 # 412: our precondition failed. 409 is different: another conditional write or delete to the same key was in flight, which AWS documents as retryable,
 # so it must not be read as "someone else holds the lock" when we replace or delete.
 _PRECONDITION_FAILED_CODES = frozenset({'PreconditionFailed'})
@@ -23,10 +26,6 @@ def _sleep_before_conflict_retry() -> None:
 
 
 T = TypeVar('T')
-
-
-class UnsupportedConditionalWritesError(Exception):
-    """Raised when the object store rejects conditional writes (If-Match / If-None-Match)."""
 
 
 def _error_code(error: Exception) -> str:
