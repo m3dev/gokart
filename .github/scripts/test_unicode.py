@@ -27,7 +27,7 @@ class UnicodeCheckTest(unittest.TestCase):
         self.scan(0)
 
     def test_content(self):
-        chars = '\u00ad\u200b\u202e\ufeff\u034f\u180b\u180d\u180e\u180f\ufe00\ufe0f\U000e0000\U000e007f\U000e0100\U000e01ef'
+        chars = '\u00ad\u200b\u202e\ufeff\u034f\u115f\u1160\u3164\uffa0\u180b\u180d\u180e\u180f\ufe00\ufe0f\U000e0000\U000e007f\U000e0100\U000e01ef'
         (self.root / 'file').write_text('first\r\n文' + chars, encoding='utf-8')
         output = self.scan()
         for column, char in enumerate(chars, 2):

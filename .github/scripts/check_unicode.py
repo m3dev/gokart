@@ -6,7 +6,7 @@ import unicodedata
 def forbidden(char: str) -> bool:
     return (
         unicodedata.category(char) == 'Cf'
-        or char == '\u034f'
+        or char in '\u034f\u115f\u1160\u3164\uffa0'
         or '\u180b' <= char <= '\u180f'
         or '\ufe00' <= char <= '\ufe0f'
         or '\U000e0000' <= char <= '\U000e01ef'
