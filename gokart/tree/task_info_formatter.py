@@ -5,7 +5,7 @@ import warnings
 from dataclasses import dataclass
 from typing import Any, NamedTuple, cast
 
-from gokart.target import target_path
+from gokart.target import optional_target_path
 from gokart.task import TaskOnKart
 from gokart.utils import FlattenableItems, flatten
 
@@ -86,7 +86,7 @@ def _make_task_info_tree(task: TaskOnKart[Any], ignore_task_names: list[str] | N
         is_task_complete = task.complete()
 
     if details:
-        output_paths = [target_path(t) for t in flatten(task.output())]
+        output_paths = [path for t in flatten(task.output()) if (path := optional_target_path(t)) is not None]
         params = task.get_info(only_significant=True)
         processing_time = task.get_processing_time()
         if isinstance(processing_time, float):
