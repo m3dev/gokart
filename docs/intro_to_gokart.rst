@@ -181,10 +181,34 @@ let gokart manage task state, dispatch and build status in memory.
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native')
 
-For a static graph, pass an explicit worker count to run up to that many tasks
-in forked processes. Dependency discovery stays in the parent. All outputs must
-be visible across processes. Parallel native builds reject dynamic yields and
-``InMemoryTarget``. A worker count above one in configuration alone raises ``ValueError``.
+Pass an explicit worker count to run up to that many tasks in forked processes.
+The parent schedules shared dependencies once by task ID. Outputs must be visible
+across processes. Parallel native builds reject ``InMemoryTarget``. A worker count
+above one in configuration alone raises ``ValueError``.
+
+An incomplete yield sends the yielded task instances back to the parent using
+pickle, including with the default ``reset_register=True``. Use picklable tasks.
+The yielding task restarts in a fresh process. Changes to ``self`` and globals
+are lost between attempts. Persist progress in shared targets and finish any
+subprocesses before yielding. The worker stops the attempt's process group
+when it receives an incomplete yield.
+
+The worker tracks unfinished task IDs within one build. It checks yielded tasks,
+Luigi wrappers, strict and modification-time dependencies, and inputs forwarded
+through ``TaskOnKart.input()`` during output checks. It cannot infer undeclared
+dependencies from arbitrary file reads or custom completion logic.
+Inside a generator, the default ``TaskOnKart.complete()`` reports unfinished
+writers as incomplete. Yield the dependency to release the worker slot instead
+of polling for completion. If a regular ``run()`` returns a generator, checks
+made before it returns on the first attempt run outside this protection.
+Put the check inside the generator or yield the dependency directly.
+
+When you yield ``luigi.DynamicRequirements`` with multiple native workers,
+the worker checks dependencies for unfinished writers even if
+``custom_complete`` returns ``True``. The build can fail if
+``WrapperTask.requires()`` raises during this check. Keep dependency information
+available, or use ``workers=1`` if the callback can verify cached outputs
+without inspecting dependencies.
 
 .. code:: python
 
@@ -213,6 +237,10 @@ A repeated incomplete yield at the same position with the same task IDs fails af
 ``max_reschedules`` extra attempts. Independent branches can still finish.
 Failures raise ``GokartBuildError`` with a status and collected run exceptions.
 Native errors omit the Luigi execution summary.
+
+If ``requires()`` returns the same task ID twice, first with ``rerun=False``
+and then with ``rerun=True``, the native build can fail even with one worker.
+Request that dependency only once, with ``rerun=True``.
 
 Within a native build, registering the same task ID again after a run failure
 (``FAILED``) or scheduling failure (``UNKNOWN``) does not retry it. A parent blocked

@@ -35,6 +35,7 @@ import contextlib
 import datetime
 import functools
 import getpass
+import hashlib
 import importlib
 import inspect
 import json
@@ -55,6 +56,7 @@ import traceback
 from collections.abc import Callable, Generator
 from multiprocessing.connection import wait
 from multiprocessing.reduction import ForkingPickler
+from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal, NamedTuple, Self, TypeVar, Unpack, cast
 
@@ -73,10 +75,11 @@ from gokart.conflict_prevention_lock.run_lock import RunLock, RunLockHeartbeat, 
 from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget
-from gokart.parameter import ExplicitBoolParameter
+from gokart.parameter import ExplicitBoolParameter, ListTaskInstanceParameter, TaskInstanceParameter
 from gokart.scheduler.incremental import LocalDispatch
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
+from gokart.task import TaskOnKart, yield_rerun_scope
 
 if TYPE_CHECKING:
     import psutil
@@ -175,15 +178,6 @@ _Requirements = list[Task] | list[tuple[str, str, dict[str, str]]]
 _TaskResult = tuple[str, str | None, str | None, list[str], _Requirements | None, _ExceptionFromChildProcess | None]
 
 
-def _write_native_result(output: BinaryIO, result: _TaskResult) -> None:
-    try:
-        data = pickle.dumps(result)
-    except Exception as ex:
-        failure = result[-1] or _ExceptionFromChildProcess.from_exception(ex)
-        data = pickle.dumps((result[0], FAILED, failure.message, [], [], failure))
-    output.write(data)
-
-
 # luigi's rpc_message_callback decorator is untyped; declare it as signature-preserving
 _F = TypeVar('_F', bound=Callable[..., Any])
 
@@ -208,6 +202,25 @@ class _RunLockWaiter(NamedTuple):
 
 def _is_external(task: Task) -> bool:
     return task.run is None or task.run == NotImplemented
+
+
+def _rerun_parameters(roots: list[Task]) -> dict[int, TaskOnKart[Any]]:
+    pending = roots.copy()
+    seen: set[int] = set()
+    parameters: dict[int, TaskOnKart[Any]] = {}
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        for name, value in cast(dict[str, Any], cast(Any, current).param_kwargs).items():
+            if isinstance(getattr(type(current), name, None), (TaskInstanceParameter, ListTaskInstanceParameter)):
+                children = cast(collections.abc.Sequence[object], value) if isinstance(value, (list, tuple)) else (value,)
+                pending.extend(child for child in children if isinstance(child, Task))
+        if isinstance(current, TaskOnKart) and current.rerun:
+            parameter = cast(TaskOnKart[Any], current)
+            parameters[id(parameter)] = parameter
+    return parameters
 
 
 def _task_params(task: Task) -> dict[str, str]:
@@ -272,29 +285,88 @@ class TaskProcess(_ForkProcess):
         self.task_completion_check_at_run = task_completion_check_at_run
         self.local_requirements = local_requirements
         self.check_yield = check_yield
+        self.yield_position = 0
+        self.restarting = False
+        self.ran = False
+        self.consumed_reruns: set[str] = set()
+        self.observed_reruns: set[str] = set()
+        self.rerun_parameters: dict[int, TaskOnKart[Any]] = {}
+        self.wait_for_yield: Callable[[Task], bool] | None = None
 
         # completeness check using the cache
         self.check_complete: Callable[[Task], bool] = functools.partial(cast(Any, luigi.worker).check_complete_cached, completion_cache=task_completion_cache)
+
+    def _check_runtime_complete(self, task: Task) -> bool:
+        if not self.consumed_reruns:
+            return self.check_complete(task)
+        with yield_rerun_scope(self.consumed_reruns, in_child=True):
+            return self.check_complete(task)
 
     def _should_check_completion_at_run(self) -> bool:
         # `TaskOnKart.complete_check_at_run` used to skip run() by itself, so keep honoring it even when the worker-level check is disabled.
         return self.task_completion_check_at_run or bool(getattr(self.task, 'complete_check_at_run', False))
 
     def _run_task(self) -> collections.abc.Generator[Any, Any, Any] | None:
-        if self._should_check_completion_at_run() and self.check_complete(self.task):
+        if not self.restarting and self._should_check_completion_at_run() and self._check_runtime_complete(self.task):
             logger.warning(f'{self.task} is skipped because the task is already completed.')
             return None
+        self.ran = True
         return cast(collections.abc.Generator[Any, Any, Any] | None, self.task.run())
 
+    def _yield_complete(self, requires: DynamicRequirements) -> bool:
+        if self.wait_for_yield is None:
+            return bool(cast(Any, requires).complete(self.check_complete))
+        tasks = cast(list[Task], cast(Any, requires).flat_requirements)
+        wait_for_yield = self.wait_for_yield
+        observed = {id(task): task for task in tasks}
+
+        def observe(task: Task) -> bool:
+            observed[id(task)] = task
+            return wait_for_yield(task)
+
+        def blocked(*, probing: bool = False) -> bool:
+            # Every writer observed here can finish before the parent receives the yield.
+            waiting = False
+            for task in observed.values():
+                try:
+                    if wait_for_yield(task):
+                        waiting = True
+                except Exception:
+                    if not probing:
+                        raise
+                    logger.debug('Deferring dependency traversal to the completion check for %s', task.task_id, exc_info=True)
+            return waiting
+
+        if blocked(probing=True):
+            return False
+        try:
+            with yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=observe):
+                complete = bool(cast(Any, requires).complete(self.check_complete))
+        except Exception:
+            if blocked(probing=True):
+                return False
+            raise
+        return not blocked(probing=not complete) and complete
+
     def _run_get_new_deps(self) -> _Requirements | None:
-        task_gen = self._run_task()
+        if self.restarting:
+            with yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=self.wait_for_yield):
+                task_gen = self._run_task()
+        else:
+            task_gen = self._run_task()
 
         if not isinstance(task_gen, collections.abc.Generator):
             return None
 
-        if self.local_requirements and self.use_multiprocessing:
-            raise ValueError('Parallel native execution does not support dynamic yield')
+        if self.wait_for_yield is not None:
+            with yield_rerun_scope(self.consumed_reruns, in_child=True, unfinished=self.wait_for_yield):
+                result = self._advance_generator(task_gen)
+                # Release only our reference under the guard. Explicit close would also finalize retained generators.
+                del task_gen
+                return result
+        return self._advance_generator(task_gen)
 
+    def _advance_generator(self, task_gen: collections.abc.Generator[Any, Any, Any]) -> _Requirements | None:
         next_send = None
         position = 0
         while True:
@@ -310,12 +382,12 @@ class TaskProcess(_ForkProcess):
             if not isinstance(requires, DynamicRequirements):
                 requires = DynamicRequirements(requires)
 
-            if not cast(Any, requires).complete(self.check_complete):
-                # not all requirements are complete, return them which adds them to the tree
+            if not self._yield_complete(requires):
                 tasks = cast(list[Task], cast(Any, requires).flat_requirements)
                 if self.check_yield is not None:
                     self.check_yield(self.task.task_id, position, tasks)
                 if self.local_requirements:
+                    self.yield_position = position
                     return tasks
                 return [(t.task_module, t.task_family, cast(dict[str, str], t.to_str_params())) for t in tasks]
 
@@ -347,7 +419,7 @@ class TaskProcess(_ForkProcess):
             if self.check_unfulfilled_deps and not _is_external(self.task):
                 missing = []
                 for dep in cast(list[Task], self.task.deps()):
-                    if not self.check_complete(dep):
+                    if not self._check_runtime_complete(dep):
                         nonexistent_outputs = [output for output in cast(list[Target], flatten(dep.output())) if not output.exists()]
                         if nonexistent_outputs:
                             missing.append(f'{dep.task_id} ({", ".join(map(str, nonexistent_outputs))})')
@@ -362,7 +434,7 @@ class TaskProcess(_ForkProcess):
 
             if _is_external(self.task):
                 # External task
-                if self.check_complete(self.task):
+                if self._check_runtime_complete(self.task):
                     status = DONE
                 else:
                     status = FAILED
@@ -376,7 +448,7 @@ class TaskProcess(_ForkProcess):
                         if self.task_completion_cache is not None:
                             self.task_completion_cache[self.task.task_id] = True
                         status = DONE
-                    elif self.check_complete(self.task):
+                    elif self._check_runtime_complete(self.task):
                         status = DONE
                     else:
                         raise luigi.worker.TaskException('Task finished running, but complete() is still returning false.')
@@ -405,6 +477,18 @@ class TaskProcess(_ForkProcess):
 
         finally:
             self.send_result((self.task.task_id, status, expl, missing, new_deps, exception_from_child))
+
+    def send_native_result(self, output: BinaryIO, result: _TaskResult) -> None:
+        try:
+            requested = _rerun_parameters(cast(list[Task], result[4] or []))
+            # Pickle these references with the result so they alias the exact tasks checked by the parent.
+            yielded = {key: child for key, child in requested.items() if self.rerun_parameters.get(key) is child}
+            payload = pickle.dumps((result, self.yield_position, self.observed_reruns, self.ran, yielded))
+        except Exception as ex:
+            error = result[-1] or _ExceptionFromChildProcess.from_exception(ex)
+            failure: _TaskResult = (result[0], FAILED, error.message, [], [], error)
+            payload = pickle.dumps((failure, 0, set[str](), False, {}))
+        output.write(payload)
 
     def _handle_run_exception(self, ex: BaseException) -> str:
         logger.exception('[pid %s] Worker %s failed    %s', os.getpid(), self.worker_id, self.task)
@@ -694,6 +778,12 @@ class Worker:
         self._task_result_queue: multiprocessing.Queue[Any] = _fork_context.Queue()
         self._local_results: Queue.SimpleQueue[_TaskResult] = Queue.SimpleQueue()
         self._native_results: dict[str, BinaryIO] = {}
+        self._consumed_reruns: set[str] = set()
+        self._executed: set[str] = set()
+        self._joined_reruns: dict[int, Task] = {}
+        self._yielded_parameters: list[tuple[TaskOnKart[Any], TaskOnKart[Any]]] = []
+        self._deferred_reruns: dict[str, Task] = {}
+        self._unfinished: tempfile.TemporaryDirectory[str] | None = None
         self._running_tasks: dict[str, TaskProcess] = {}
         self._idle_since: datetime.datetime | None = None
 
@@ -774,6 +864,8 @@ class Worker:
         for waiter in self._run_lock_waiters.values():
             waiter.lock.release()
         self._run_lock_heartbeat.stop()
+        if self._unfinished is not None:
+            self._unfinished.cleanup()
         self._task_result_queue.close()
         return False  # Don't suppress exception
 
@@ -814,9 +906,6 @@ class Worker:
             task.batchable or task.accepts_messages or (task.worker_timeout if task.worker_timeout is not None else self._config.timeout)
         ):
             raise ValueError(f'The {self._scheduler.name} scheduler does not support batching, messages or worker timeouts')
-
-        if isinstance(self._scheduler, NativeScheduler) and self.worker_processes > 1 and inspect.isgeneratorfunction(inspect.unwrap(task.run)):
-            raise ValueError('Parallel native execution does not support dynamic yield')
 
         if not task.initialized():
             # we can't get the repr of it since it's not initialized...
@@ -912,14 +1001,28 @@ class Worker:
             )
         cast(Any, notifications).send_error_email(subject, error_message)
 
-    def _already_scheduled(self, task: Task) -> bool:
+    def _join_scheduled(self, task: Task) -> bool:
         # Re-registering a failed task through a new branch would implicitly retry it.
-        return (
+        scheduled = (
             isinstance(self._scheduler, LocalDispatch)
             and task.task_id in self._scheduled_tasks
             and not _is_external(task)
             and not self._scheduler.is_done(task.task_id)
         )
+        if scheduled:
+            self._track_rerun(task, joined=True)
+        return scheduled
+
+    def _track_rerun(self, task: Task, *, joined: bool = False) -> None:
+        if self.worker_processes <= 1 or self._unfinished is None or not self._yield_attempts or not isinstance(task, TaskOnKart) or not task.rerun:
+            return
+        if joined:
+            reference = cast(Task, task)
+            self._joined_reruns[id(reference)] = reference
+        if task.task_id in self._yield_attempts:
+            self._consumed_reruns.add(task.task_id)
+        elif task.task_id not in self._consumed_reruns:
+            self._deferred_reruns.setdefault(task.task_id, cast(Task, task))
 
     def add(self, task: Task, multiprocess: bool = False, processes: int = 0) -> bool:
         """
@@ -937,7 +1040,7 @@ class Worker:
             or self._config.retry_external_tasks
         ):
             raise ValueError(f'The {self._scheduler.name} scheduler requires one local worker without parallel scheduling, keep_alive or external retries')
-        if self._already_scheduled(task):
+        if self._join_scheduled(task):
             return True
         if self._first_task is None and hasattr(task, 'task_id'):
             self._first_task = task.task_id
@@ -949,7 +1052,8 @@ class Worker:
             queue = luigi.worker.DequeQueue()
             pool = luigi.worker.SingleProcessPool()
         self._validate_task(task)
-        self._check_complete_async(pool, queue, task, multiprocess)
+        blockers: dict[str, set[str]] = {}
+        self._check_complete_async(pool, queue, task, multiprocess, blockers)
 
         # we track queue size ourselves because len(queue) won't work for multiprocessing
         queue_size = 1
@@ -958,13 +1062,13 @@ class Worker:
             while queue_size:
                 task_id, is_complete = queue.get()
                 queue_size -= 1
-                for next in self._add(seen[task_id], is_complete):
-                    if self._already_scheduled(next):
+                for next in self._add(seen[task_id], is_complete, blockers.get(task_id)):
+                    if self._join_scheduled(next):
                         continue
                     if next.task_id not in seen:
                         self._validate_task(next)
                         seen[next.task_id] = next
-                        self._check_complete_async(pool, queue, next, multiprocess)
+                        self._check_complete_async(pool, queue, next, multiprocess, blockers)
                         queue_size += 1
         except (KeyboardInterrupt, luigi.worker.TaskException):
             raise
@@ -980,7 +1084,17 @@ class Worker:
             pool.join()
         return self.add_succeeded
 
-    def _check_complete_async(self, pool: Any, queue: Any, task: Task, multiprocess: bool) -> None:
+    def _check_complete_async(self, pool: Any, queue: Any, task: Task, multiprocess: bool, blockers: dict[str, set[str]]) -> None:
+        try:
+            waiting: set[str] = set()
+            unfinished = self._unfinished is not None and bool(self._yield_attempts) and self._has_unfinished_dependency(task, blockers=waiting)
+        except Exception:
+            queue.put((task.task_id, luigi.worker.TracebackWrapper(traceback.format_exc())))
+            return
+        if unfinished:
+            blockers[task.task_id] = waiting
+            queue.put((task.task_id, False))
+            return
         if not multiprocess:
             pool.apply_async(_check_complete, [task, queue, self._task_completion_cache])
             return
@@ -1053,7 +1167,7 @@ class Worker:
             if self._task_completion_cache is not None:
                 self._task_completion_cache.pop(dependency_id, None)
 
-    def _add(self, task: Task, is_complete: bool) -> Generator[Task, None, None]:
+    def _add(self, task: Task, is_complete: bool, blockers: set[str] | None = None) -> Generator[Task, None, None]:
         in_memory_targets = self._get_in_memory_targets(task)
         if in_memory_targets:
             repository = self._check_in_memory_target_support(task)
@@ -1121,6 +1235,10 @@ class Worker:
             if task.disabled:
                 status = DISABLED
 
+            if status == PENDING and runnable and isinstance(self._scheduler, NativeScheduler) and self.worker_processes > 1:
+                self._unfinished_path(task).touch()
+                self._track_rerun(task)
+
             if deps is not None:
                 for d in deps:
                     self._validate_dependency(d)
@@ -1128,6 +1246,8 @@ class Worker:
                     yield d  # return additional tasks to add
 
                 deps = [d.task_id for d in deps]
+                if blockers:
+                    deps.extend(sorted(blockers.difference(deps)))
                 if deps:
                     self._output_release_tracker.add_dependencies(task.task_id, deps)
 
@@ -1327,6 +1447,41 @@ class Worker:
         )
         self.run_succeeded = False
 
+    def _unfinished_path(self, task: Task) -> Path:
+        if self._unfinished is None:
+            self._unfinished = tempfile.TemporaryDirectory()
+        return Path(self._unfinished.name) / hashlib.sha256(task.task_id.encode()).hexdigest()
+
+    def _has_unfinished_dependency(self, task: Task, *, observed: set[str] | None = None, blockers: set[str] | None = None) -> bool:
+        pending = [(task, False)]
+        # A task ID can have different descendants on separate paths. Keep objects alive to prevent id reuse.
+        seen: dict[int, Task] = {}
+        active: set[str] = set()
+        blocked = False
+        while pending:
+            dep, leaving = pending.pop()
+            if leaving:
+                active.remove(dep.task_id)
+                continue
+            if dep.task_id in active or id(dep) in seen:
+                continue
+            seen[id(dep)] = dep
+            if self._unfinished_path(dep).exists():
+                if blockers is not None:
+                    blockers.add(dep.task_id)
+                elif observed is None:
+                    return True
+                if observed is not None and getattr(dep, 'rerun', False):
+                    observed.add(dep.task_id)
+                blocked = True
+                continue
+            check_inputs = isinstance(dep, luigi.WrapperTask) or bool(getattr(dep, 'strict_check', False) or getattr(dep, 'modification_time_check', False))
+            if check_inputs:
+                active.add(dep.task_id)
+                pending.append((dep, True))
+                pending.extend((child, False) for child in cast(list[Task], dep.deps()))
+        return blocked
+
     def _start_task_process(self, task_id: str, run_lock: RunLock | None) -> None:
         task = self._scheduled_tasks[task_id]
         if run_lock is not None:
@@ -1335,6 +1490,15 @@ class Worker:
             # Tells dump() not to warn that the run lock is not taken.
             task._run_lock_held = True  # pyright: ignore[reportAttributeAccessIssue]
 
+        if task_id in self._deferred_reruns:
+            forced = self._deferred_reruns.pop(task_id)
+            try:
+                with yield_rerun_scope(self._consumed_reruns, in_child=False):
+                    forced.complete()
+            except Exception as ex:
+                self._release_run_lock(task_id)
+                self._fail_task_before_run(task_id, ex)
+                return
         task_process = self._create_task_process(task)
 
         # Child processes cannot share the local queue, and draining it first could bypass an earlier result.
@@ -1344,10 +1508,14 @@ class Worker:
 
         if task_process.use_multiprocessing:
             if isinstance(self._scheduler, NativeScheduler):
+                task_process.rerun_parameters = _rerun_parameters([task])
+                task_process.restarting = task_id in self._yield_attempts
+                task_process.consumed_reruns = self._consumed_reruns
+                task_process.wait_for_yield = functools.partial(self._has_unfinished_dependency, observed=task_process.observed_reruns)
                 # A grandchild can inherit a pipe writer and prevent EOF after the task exits.
                 output = tempfile.TemporaryFile(buffering=0)  # noqa: SIM115
                 self._native_results[task_id] = output
-                task_process.send_result = functools.partial(_write_native_result, output)
+                task_process.send_result = functools.partial(task_process.send_native_result, output)
             with fork_lock:
                 task_process.start()
         else:
@@ -1495,16 +1663,35 @@ class Worker:
             with self._native_results[task_id] as output:
                 output.seek(0)
                 try:
-                    result = cast(_TaskResult, pickle.load(output))
-                except (EOFError, pickle.UnpicklingError):
-                    result = None
+                    result, position, observed, ran, yielded = cast(tuple[_TaskResult, int, set[str], bool, dict[int, TaskOnKart[Any]]], pickle.load(output))
+                except Exception:
+                    logger.exception('Could not read the result of %s', task_id)
+                    result, position, observed, ran, yielded = None, 0, set[str](), False, {}
             if result is not None and result[1] == DONE:
                 process.join()
-                if process.exitcode == 0:
-                    del self._native_results[task_id]
-                    return result
-            self._stop_native_task(task_id, process)
+            if result is None or result[1] != DONE or process.exitcode != 0:
+                self._stop_native_task(task_id, process)
             del self._native_results[task_id]
+            if result is not None and process.exitcode == 0:
+                for key, requested in yielded.items():
+                    self._yielded_parameters.append((process.rerun_parameters[key], requested))
+                if ran:
+                    self._executed.add(task_id)
+                    if self._deferred_reruns.pop(task_id, None) is not None:
+                        self._consumed_reruns.add(task_id)
+                else:
+                    self._executed.discard(task_id)
+                if result[1] == DONE:
+                    if task_id in self._deferred_reruns:
+                        return task_id, PENDING, '', [], [], None
+                    self._unfinished_path(process.task).unlink()
+                    return result
+                if result[1] == PENDING and result[4]:
+                    if isinstance(self._scheduler, NativeScheduler):
+                        self._consumed_reruns.update(filter(self._scheduler.is_done, observed & self._executed))
+                    # The child checked the forked counter. Persist the attempt for the next fork.
+                    self._check_yield(task_id, position, cast(list[Task], result[4]))
+                    return result
             if result is not None and result[1] == FAILED:
                 return result
             message = f'Task {task_id} exited without a valid result (exit code {process.exitcode})'
@@ -1559,7 +1746,11 @@ class Worker:
             if new_requirements:
                 new_req = [req if isinstance(req, Task) else cast(Task, load_task(*req)) for req in new_requirements]
                 for t in new_req:
-                    self.add(t)
+                    if isinstance(self._scheduler, NativeScheduler) and self.worker_processes > 1:
+                        with yield_rerun_scope(self._consumed_reruns, in_child=False, unfinished=self._has_unfinished_dependency):
+                            self.add(t)
+                    else:
+                        self.add(t)
                 new_deps = [t.task_id for t in new_req]
                 self._output_release_tracker.add_dependencies(task_id, new_deps)
 
@@ -1597,7 +1788,7 @@ class Worker:
                 if reschedule:
                     self.add(task)
 
-            self.run_succeeded &= (status == DONE) or (len(new_deps) > 0)
+            self.run_succeeded &= status in (DONE, PENDING)
             return
 
     def _sleeper(self) -> Generator[None, None, None]:
@@ -1702,6 +1893,13 @@ class Worker:
             logger.debug('Shut down Worker, %d more tasks to go', len(self._running_tasks))
             self._handle_next_task()
 
+        # An inner yield consumes the copy that links its parent to the original reference.
+        for original, requested in reversed(self._yielded_parameters):
+            joined = self._joined_reruns.get(id(requested)) is requested
+            if original.task_id in self._consumed_reruns and (joined or not requested._rerun_state):  # pyright: ignore[reportPrivateUsage]
+                original._rerun_state = False  # pyright: ignore[reportPrivateUsage]
+        self._joined_reruns.clear()
+        self._yielded_parameters.clear()
         return self.run_succeeded
 
     def _handle_rpc_message(self, message: RpcMessage) -> None:

@@ -9,10 +9,12 @@ import sys
 import types
 import warnings
 from collections.abc import Callable, Generator, Iterable, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC
 from importlib import import_module
 from logging import getLogger
-from typing import Any, Generic, Self, TypeVar, cast, overload
+from typing import Any, Generic, NamedTuple, Self, TypeVar, cast, overload
 
 import luigi
 from luigi.parameter import ParameterVisibility
@@ -56,6 +58,37 @@ class EmptyDumpError(ValueError):
 
 
 _DROPPED = object()
+
+
+class _YieldScope(NamedTuple):
+    consumed: set[str]
+    in_child: bool
+    unfinished: Callable[[luigi.Task], bool] | None
+
+
+_output_inputs: ContextVar[list[luigi.Task] | None] = ContextVar('output_inputs', default=None)
+_yield_reruns: ContextVar[_YieldScope | None] = ContextVar('yield_reruns', default=None)
+
+
+@contextmanager
+def yield_rerun_scope(consumed: set[str], *, in_child: bool, unfinished: Callable[[luigi.Task], bool] | None = None) -> Generator[None]:
+    token = _yield_reruns.set(_YieldScope(consumed, in_child, unfinished))
+    try:
+        yield
+    finally:
+        _yield_reruns.reset(token)
+
+
+def _tracked_paths(required: Any, inputs: list[luigi.Task]) -> Any:
+    if isinstance(required, luigi.Task):
+        inputs.append(required)
+        return cast(Any, required).output()
+    container = required.__class__
+    if isinstance(required, dict):
+        return container((key, _tracked_paths(item, inputs)) for key, item in cast(dict[Any, Any], required).items())
+    if isinstance(required, (tuple, list)):
+        return container(_tracked_paths(item, inputs) for item in cast(Sequence[Any], required))
+    return [_tracked_paths(item, inputs) for item in required]
 
 
 def _is_empty_data_frame(obj: Any) -> bool:
@@ -221,6 +254,9 @@ class TaskOnKart(luigi.Task, Generic[T]):
     # is flagged as incompatible even though it is a valid covariant refinement.
     # Suppress until luigi makes FlattenableItems covariant upstream.
     def input(self) -> FlattenableItems[TargetOnKart]:  # pyright: ignore[reportIncompatibleMethodOverride]
+        inputs = _output_inputs.get()
+        if inputs is not None:
+            return cast(FlattenableItems[TargetOnKart], _tracked_paths(self.requires(), inputs))
         return cast(FlattenableItems[TargetOnKart], super().input())
 
     def output(self) -> FlattenableItems[TargetOnKart]:  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -253,18 +289,59 @@ class TaskOnKart(luigi.Task, Generic[T]):
                 kwargs[key] = class_variables[key].parse(value)
 
     def complete(self) -> bool:
-        return self._complete_uncached({})
+        scope = _yield_reruns.get()
+        if scope is None or not scope.in_child or scope.unfinished is None:
+            return self._complete_uncached({})
+        if scope.unfinished(self):
+            return False
+        try:
+            complete = self._complete_uncached({})
+        except Exception:
+            if scope.unfinished(self):
+                return False
+            raise
+        return complete and not scope.unfinished(self)
 
     def _complete_uncached(self, memo: dict[int, tuple[TaskOnKart[Any], bool]]) -> bool:
-        outputs = flatten(self.output())
+        scope = _yield_reruns.get()
+        unfinished = scope.unfinished if scope is not None else None
+        inputs_used: list[luigi.Task] | None = None
+        if unfinished is not None:
+            inputs_used = []
+            token = _output_inputs.set(inputs_used)
+            try:
+                outputs = flatten(self.output())
+            finally:
+                _output_inputs.reset(token)
+            if any(map(unfinished, inputs_used)):
+                return False
+        else:
+            outputs = flatten(self.output())
+        if scope is not None and not scope.in_child and self.rerun and not self._rerun_state:
+            scope.consumed.add(self.task_id)
+        reruns = scope if self._rerun_state else None
+        if reruns is not None:
+            if self.task_id in reruns.consumed:
+                self._rerun_state = False
+            elif reruns.in_child:
+                return False
         if self._rerun_state:
             for target in outputs:
                 target.remove()
+            if reruns is not None:
+                reruns.consumed.add(self.task_id)
             self._rerun_state = False
             return False
 
         # Generators short-circuit on the first False, avoiding needless remote `exists` calls.
-        if not all(t.exists() for t in outputs):
+        try:
+            if not all(t.exists() for t in outputs):
+                return False
+        except Exception:
+            if unfinished is not None and inputs_used and any(map(unfinished, inputs_used)):
+                return False
+            raise
+        if unfinished is not None and inputs_used and any(map(unfinished, inputs_used)):
             return False
 
         if not (self.strict_check or self.modification_time_check):
