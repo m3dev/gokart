@@ -174,19 +174,33 @@ When some tasks are failed, an external dependency is missing, or a task was not
 Local scheduling
 ----------------
 
-The default scheduler is ``"luigi"``. For a single local worker, select ``"native"`` to
+The default scheduler is ``"luigi"``. Select ``"native"`` to
 let gokart manage task state, dispatch and build status in memory.
 
 .. code:: python
 
     output = gokart.build(SampleTask(param='hello'), scheduler='native')
 
+For a static graph, pass an explicit worker count to run up to that many tasks
+in forked processes. Dependency discovery stays in the parent. All outputs must
+be visible across processes. Parallel native builds reject dynamic yields and
+``InMemoryTarget``. A worker count above one in configuration alone raises ``ValueError``.
+
+.. code:: python
+
+    output = gokart.build(SampleTask(param='hello'), scheduler='native', workers=4)
+
+Each task incurs the cost of a fork, so ``workers=1`` can be faster for short tasks.
+If the parent is killed before it can clean up, workers and their descendants
+may keep running in separate process groups.
+
 Passing ``scheduler="incremental"`` to ``gokart.build`` emits a ``DeprecationWarning``.
 This option is scheduled for removal in v3.0.0. For single-worker local builds
 that meet the requirements below, replace ``scheduler="incremental"`` with
 ``scheduler="native"``. Otherwise, use ``scheduler="luigi"`` or omit the option.
 
-Tasks still use Luigi parameters, targets and events. The native worker registers yielded
+Tasks still use Luigi parameters, targets and events. With one worker (the default),
+the native worker registers yielded
 task instances directly without looking up their classes in Luigi's registry or
 reconstructing them from string parameters. This preserves instance state and
 works with the default ``reset_register=True``. Parameters still need to serialize
@@ -209,9 +223,9 @@ If ``disabled=True`` on the root or a dependency prevents the root from running
 and there are no failures or missing external inputs, the build raises
 ``GokartBuildError`` with status ``NOT_RUN`` and an empty ``raised_exceptions``.
 
-Native builds accept ``workers=1``, ``assistant=False``, ``parallel_scheduling=False``
+Native builds accept a positive ``workers`` count, ``assistant=False``, ``parallel_scheduling=False``
 and ``parallel_scheduling_processes=0`` as environment options. Other environment
-options raise ``ValueError``. Remote scheduling, multiprocessing, batching, resources,
+options raise ``ValueError``. Remote scheduling, parallel dependency discovery, batching, resources,
 task retries, scheduler messages, timeouts, keep-alive, external retries, task limits,
 process contexts and completion caching are unsupported. There is no scheduler UI
 for progress updates and no worker shutdown signal handler.

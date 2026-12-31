@@ -48,13 +48,15 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
 from collections.abc import Callable, Generator
+from multiprocessing.connection import wait
 from multiprocessing.reduction import ForkingPickler
 from types import TracebackType
-from typing import Any, ClassVar, Literal, NamedTuple, Self, TypeVar, Unpack, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal, NamedTuple, Self, TypeVar, Unpack, cast
 
 import luigi
 import luigi.worker
@@ -75,6 +77,9 @@ from gokart.parameter import ExplicitBoolParameter
 from gokart.scheduler.incremental import LocalDispatch
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, PendingReply, RpcMessage, RunningTask, SchedulerProtocol, TaskUpdate, WorkReply
+
+if TYPE_CHECKING:
+    import psutil
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +173,15 @@ class _ExceptionFromChildProcess(NamedTuple):
 
 _Requirements = list[Task] | list[tuple[str, str, dict[str, str]]]
 _TaskResult = tuple[str, str | None, str | None, list[str], _Requirements | None, _ExceptionFromChildProcess | None]
+
+
+def _write_native_result(output: BinaryIO, result: _TaskResult) -> None:
+    try:
+        data = pickle.dumps(result)
+    except Exception as ex:
+        failure = result[-1] or _ExceptionFromChildProcess.from_exception(ex)
+        data = pickle.dumps((result[0], FAILED, failure.message, [], [], failure))
+    output.write(data)
 
 
 # luigi's rpc_message_callback decorator is untyped; declare it as signature-preserving
@@ -278,6 +292,9 @@ class TaskProcess(_ForkProcess):
         if not isinstance(task_gen, collections.abc.Generator):
             return None
 
+        if self.local_requirements and self.use_multiprocessing:
+            raise ValueError('Parallel native execution does not support dynamic yield')
+
         next_send = None
         position = 0
         while True:
@@ -309,6 +326,8 @@ class TaskProcess(_ForkProcess):
     def run(self) -> None:
         logger.info('[pid %s] Worker %s running   %s', os.getpid(), self.worker_id, self.task)
 
+        if self.local_requirements and self.use_multiprocessing:
+            os.setpgid(0, 0)
         if self.use_multiprocessing:
             # Need to have different random seeds if running in separate processes
             processID = os.getpid()
@@ -565,6 +584,33 @@ def _cannot_pass_to_pool_message(task_id: str) -> str:
     return f'{task_id} could not be passed to a parallel scheduling process to check complete() (e.g. it cannot be pickled):\n'
 
 
+def _native_exited(process: TaskProcess) -> bool:
+    import psutil
+
+    try:
+        return psutil.Process(process.pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.AccessDenied:
+        return not process.is_alive()
+
+
+def _native_group_members(pid: int) -> tuple[list[psutil.Process], bool]:
+    import psutil
+
+    members: list[psutil.Process] = []
+    verified = True
+    for child in psutil.process_iter():
+        try:
+            if os.getpgid(child.pid) == pid and child.status() != psutil.STATUS_ZOMBIE:
+                members.append(child)
+        except (ProcessLookupError, psutil.NoSuchProcess):
+            continue
+        except (PermissionError, psutil.AccessDenied):
+            verified = False
+    return members, verified
+
+
 class Worker:
     """
     Worker object communicates with a scheduler.
@@ -647,6 +693,7 @@ class Worker:
         # Keep info about what tasks are running (could be in other processes)
         self._task_result_queue: multiprocessing.Queue[Any] = _fork_context.Queue()
         self._local_results: Queue.SimpleQueue[_TaskResult] = Queue.SimpleQueue()
+        self._native_results: dict[str, BinaryIO] = {}
         self._running_tasks: dict[str, TaskProcess] = {}
         self._idle_since: datetime.datetime | None = None
 
@@ -711,7 +758,10 @@ class Worker:
             self._keep_alive_thread.stop()
             self._keep_alive_thread.join()
         for task_id, task in self._running_tasks.items():
-            if task.is_alive():
+            if task_id in self._native_results:
+                self._native_results[task_id].close()
+                self._stop_native_task(task_id, task)
+            elif task.is_alive():
                 task.terminate()
                 if task_id in self._run_locks:
                     # terminate() only sends SIGTERM. Releasing the run lock while the process is still writing output would let another worker run the task concurrently.
@@ -764,6 +814,9 @@ class Worker:
             task.batchable or task.accepts_messages or (task.worker_timeout if task.worker_timeout is not None else self._config.timeout)
         ):
             raise ValueError(f'The {self._scheduler.name} scheduler does not support batching, messages or worker timeouts')
+
+        if isinstance(self._scheduler, NativeScheduler) and self.worker_processes > 1 and inspect.isgeneratorfunction(inspect.unwrap(task.run)):
+            raise ValueError('Parallel native execution does not support dynamic yield')
 
         if not task.initialized():
             # we can't get the repr of it since it's not initialized...
@@ -875,7 +928,8 @@ class Worker:
         Returns True if task and its dependencies were successfully scheduled or completed before.
         """
         if isinstance(self._scheduler, LocalDispatch) and (
-            self.worker_processes != 1
+            self.worker_processes < 1
+            or (self.worker_processes > 1 and not isinstance(self._scheduler, NativeScheduler))
             or self._assistant
             or multiprocess
             or self._config.force_multiprocessing
@@ -1289,6 +1343,11 @@ class Worker:
         self._running_tasks[task_id] = task_process
 
         if task_process.use_multiprocessing:
+            if isinstance(self._scheduler, NativeScheduler):
+                # A grandchild can inherit a pipe writer and prevent EOF after the task exits.
+                output = tempfile.TemporaryFile(buffering=0)  # noqa: SIM115
+                self._native_results[task_id] = output
+                task_process.send_result = functools.partial(_write_native_result, output)
             with fork_lock:
                 task_process.start()
         else:
@@ -1385,7 +1444,78 @@ class Worker:
             logger.info(error_msg)
             self._task_result_queue.put((task_id, FAILED, error_msg, [], [], None))
 
+    def _stop_native_task(self, task_id: str, process: TaskProcess) -> None:
+        import psutil
+
+        pid = process.pid
+        if pid is None:
+            return
+        try:
+            # An interrupt may arrive before the child creates its process group.
+            process.kill()
+            with contextlib.suppress(ProcessLookupError, psutil.NoSuchProcess, PermissionError, psutil.AccessDenied):
+                if psutil.Process(pid).ppid() == os.getpid():
+                    os.killpg(pid, signal.SIGKILL)
+            process.join()
+        except (PermissionError, psutil.AccessDenied):
+            logger.warning('Cannot stop native process %s.', pid, exc_info=True)
+        else:
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                try:
+                    os.killpg(pid, 0)
+                    members, verified = _native_group_members(pid)
+                    if not members and verified:
+                        return
+                    # Starting a sibling can reap the leader. Only signal identified survivors after reaping.
+                    if psutil.pid_exists(pid):
+                        return
+                    for member in members:
+                        with contextlib.suppress(psutil.NoSuchProcess):
+                            member.kill()
+                except ProcessLookupError:
+                    return
+                except (PermissionError, psutil.AccessDenied):
+                    logger.debug('Cannot verify termination of task group %s.', pid, exc_info=True)
+                time.sleep(0.01)
+        if task_id in self._run_locks:
+            logger.warning('Leaving the run lock of %s to expire.', task_id)
+            self._run_lock_heartbeat.remove(self._run_locks.pop(task_id))
+
+    def _get_native_result(self) -> _TaskResult:
+        # A forked descendant may hold the process sentinel open after the task exits.
+        timeout = 0.1
+        if self._run_lock_waiters and len(self._running_tasks) < self.worker_processes:
+            retry_at = min(waiter.retry_at for waiter in self._run_lock_waiters.values())
+            timeout = min(timeout, max(0, retry_at - time.time()))
+        ready = wait([p.sentinel for p in self._running_tasks.values()], timeout=timeout)
+        for task_id, process in self._running_tasks.items():
+            if process.sentinel not in ready and not _native_exited(process):
+                continue
+            with self._native_results[task_id] as output:
+                output.seek(0)
+                try:
+                    result = cast(_TaskResult, pickle.load(output))
+                except (EOFError, pickle.UnpicklingError):
+                    result = None
+            if result is not None and result[1] == DONE:
+                process.join()
+                if process.exitcode == 0:
+                    del self._native_results[task_id]
+                    return result
+            self._stop_native_task(task_id, process)
+            del self._native_results[task_id]
+            if result is not None and result[1] == FAILED:
+                return result
+            message = f'Task {task_id} exited without a valid result (exit code {process.exitcode})'
+            _trigger_event(process.task, Event.PROCESS_FAILURE, process.task, message)
+            return task_id, FAILED, message, [], [], None
+        raise Queue.Empty
+
     def _get_task_result(self) -> tuple[Any, ...]:
+        if self._native_results:
+            return self._get_native_result()
+        self._purge_children()
         if not self._local_results.empty():
             return self._local_results.get_nowait()
         return cast(_TaskResult, self._task_result_queue.get(timeout=self._config.wait_interval))
@@ -1401,8 +1531,6 @@ class Worker:
         """
         self._idle_since = None
         while True:
-            self._purge_children()  # Deal with subprocess failures
-
             try:
                 task_id, status, expl, missing, new_requirements, exception_from_child = self._get_task_result()
             except Queue.Empty:
