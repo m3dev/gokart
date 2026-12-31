@@ -6,7 +6,7 @@ import shutil
 import uuid
 import zipfile
 from abc import abstractmethod
-from typing import IO
+from typing import IO, Protocol
 
 
 def unzip_file(fp: str | IO[bytes] | os.PathLike[str], extract_dir: str) -> None:
@@ -15,27 +15,32 @@ def unzip_file(fp: str | IO[bytes] | os.PathLike[str], extract_dir: str) -> None
     zip_file.close()
 
 
-class ZipClient:
+class ZipClientProtocol(Protocol):
+    """The contract of a zip client, which any object with these members satisfies without inheriting from ZipClient."""
+
     @abstractmethod
-    def exists(self) -> bool:
-        pass
+    def exists(self) -> bool: ...
 
     @abstractmethod
     def make_archive(self, metadata: dict[str, str] | None = None) -> None:
         """Archive the temporary directory to the file path. `metadata` is attached to the object where the storage supports it (only GCS)."""
 
     @abstractmethod
-    def unpack_archive(self) -> None:
-        pass
+    def unpack_archive(self) -> None: ...
 
     @abstractmethod
-    def remove(self) -> None:
-        pass
+    def remove(self) -> None: ...
 
     @property
     @abstractmethod
-    def path(self) -> str:
-        pass
+    def path(self) -> str: ...
+
+
+class ZipClient(ZipClientProtocol):
+    """Base class of the built-in zip clients.
+
+    Instantiating a subclass that does not implement every member raises TypeError.
+    """
 
 
 class LocalZipClient(ZipClient):

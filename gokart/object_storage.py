@@ -21,7 +21,7 @@ class ObjectStorage:
         return False
 
     @staticmethod
-    def get_object_storage_target(path: str, format: Format) -> luigi.target.FileSystemTarget:
+    def get_object_storage_target(path: str, format: Format | None) -> luigi.target.FileSystemTarget:
         if path.startswith('s3://'):
             from gokart.s3_config import S3Config, import_s3_dependency
 
