@@ -217,9 +217,14 @@ def is_persistent_target(target: luigi.Target) -> bool:
     return not isinstance(target, TargetOnKart) or target.is_persistent()
 
 
-def has_target_path(target: luigi.Target) -> bool:
-    """Whether target_path() works: a plain luigi target such as one that only defines exists() has no path."""
-    return isinstance(target, TargetOnKart) or hasattr(target, 'path')
+def optional_target_path(target: luigi.Target) -> str | None:
+    """target_path() that returns None for a plain luigi target without a path, reading the attribute only once since it may be a property."""
+    if isinstance(target, TargetOnKart):
+        return target.path()
+    path = getattr(target, 'path', None)
+    if path is None:
+        return None
+    return cast(str, path() if callable(path) else path)
 
 
 def target_path(target: luigi.Target) -> str:
