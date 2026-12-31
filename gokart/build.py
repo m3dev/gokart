@@ -19,11 +19,12 @@ from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
 from gokart.in_memory.repository import in_memory_scope
+from gokart.object_storage import ObjectStorage
 from gokart.pandas_type_config import PandasTypeConfig
 from gokart.scheduler.incremental import IncrementalScheduler
 from gokart.scheduler.native import NativeScheduler
 from gokart.scheduler.protocol import LuigiScheduler, SchedulerProtocol
-from gokart.target import TargetOnKart, make_target
+from gokart.target import TargetOnKart, is_persistent_target, make_target, target_path
 from gokart.task import TaskOnKart
 from gokart.tree.task_info import make_task_info_as_table, make_task_info_as_tree_str
 from gokart.utils import flatten
@@ -153,13 +154,21 @@ class TaskDumpConfig:
     output_type: TaskDumpOutputType = TaskDumpOutputType.NONE
 
 
-def _collect_output_paths(task: TaskOnKart[Any], visited: set[str], paths: set[str]) -> None:
-    if task.task_id in visited:
+def _normalize_path(path: str) -> str:
+    # WHY: a local output may be spelled absolute while the dump path is relative (or goes through a symlink) yet name the same file.
+    if ObjectStorage.if_object_storage_path(path):
+        return path
+    return os.path.realpath(path)
+
+
+def _collect_output_paths(task: TaskOnKart[Any], visited: set[int], paths: set[str]) -> None:
+    # WHY: keyed by instance, not task_id: instances differing only in an insignificant parameter such as workspace_directory share a task_id but have different outputs.
+    if id(task) in visited:
         return
-    visited.add(task.task_id)
+    visited.add(id(task))
     for output in flatten(task.output()):
-        if output.is_persistent():
-            paths.add(os.path.normpath(output.path()))
+        if is_persistent_target(output):
+            paths.add(_normalize_path(target_path(output)))
     for dep in flatten(task.requires()):
         _collect_output_paths(dep, visited, paths)
 
@@ -170,7 +179,7 @@ def _make_task_info_dump_target(task: TaskOnKart[Any], file_name: str) -> Target
     # WHY: the dump runs before scheduling, so writing over a task's output would make build() skip run() or clobber a cached result.
     output_paths: set[str] = set()
     _collect_output_paths(task, set(), output_paths)
-    if os.path.normpath(target.path()) in output_paths:
+    if _normalize_path(target.path()) in output_paths:
         raise ValueError(f'The task info dump path {target.path()} is also the output of a task in the tree. Change that output path to avoid overwriting it.')
     return target
 

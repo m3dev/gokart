@@ -22,6 +22,7 @@ import gokart
 from gokart.build import GokartBuildError, LoggerConfig, TaskDumpConfig, TaskDumpMode, TaskDumpOutputType, process_task_info
 from gokart.build import logger as build_logger
 from gokart.errors import ChildProcessTaskError
+from gokart.target import make_target
 from gokart.tree.task_info import make_task_info_as_table
 from gokart.utils import add_config
 
@@ -316,6 +317,111 @@ class ProcessTaskInfoDumpSafetyTest(unittest.TestCase):
                 )
 
             self.assertEqual('cached', task.output().load())
+
+
+class _AbsoluteOutputTask(gokart.TaskOnKart[str]):
+    """Its output is the file the dump reaches through the (relative) workspace_directory, but spelled as an absolute path."""
+
+    task_namespace = __name__
+
+    def output(self):
+        dump_path = os.path.join(os.path.abspath(self.workspace_directory), 'log', 'task_info', f'{type(self).__name__}_{self.make_unique_id()}.pkl')
+        return make_target(dump_path)
+
+    def run(self):
+        self.dump('expected')
+
+
+class _SharedTaskIdDep(gokart.TaskOnKart[str]):
+    """Instances differing only in the insignificant workspace_directory and output_relative_path share a task_id."""
+
+    task_namespace = __name__
+    output_relative_path: luigi.Parameter[str] = luigi.Parameter(significant=False)
+
+    def output(self):
+        return self.make_target(self.output_relative_path, use_unique_id=False)
+
+    def run(self):
+        self.dump('dep')
+
+
+class _TwoWorkspaceDepsRoot(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    first_workspace: luigi.Parameter[str] = luigi.Parameter(significant=False)
+    colliding_relative_path: luigi.Parameter[str] = luigi.Parameter(significant=False)
+
+    def requires(self):
+        return [
+            _SharedTaskIdDep(workspace_directory=self.first_workspace, output_relative_path='first.pkl'),
+            _SharedTaskIdDep(workspace_directory=self.workspace_directory, output_relative_path=self.colliding_relative_path),
+        ]
+
+    def run(self):
+        self.dump('root')
+
+
+class _LocalTargetDep(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    path: luigi.Parameter[str] = luigi.Parameter()
+
+    def output(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        return luigi.LocalTarget(self.path)
+
+    def run(self):
+        with self.output().open('w') as f:
+            f.write('x')
+
+
+class _LocalTargetDepRoot(gokart.TaskOnKart[str]):
+    task_namespace = __name__
+    dep_path: luigi.Parameter[str] = luigi.Parameter()
+
+    def requires(self):
+        return _LocalTargetDep(path=self.dep_path)
+
+    def run(self):
+        self.dump('root')
+
+
+class ProcessTaskInfoDumpEdgeCasesTest(unittest.TestCase):
+    def test_dump_detects_collision_between_absolute_output_and_relative_dump_path(self):
+        with tempfile.TemporaryDirectory() as cwd, _chdir(cwd):
+            task = _AbsoluteOutputTask(workspace_directory='ws/')
+            task.output().dump('cached')
+
+            with self.assertRaisesRegex(ValueError, 'task_info'):
+                process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP))
+
+            self.assertEqual('cached', task.output().load())
+
+    def test_dump_visits_every_task_instance_even_when_task_ids_match(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as workspace:
+            probe = _TwoWorkspaceDepsRoot(first_workspace=first + '/', colliding_relative_path='unused', workspace_directory=workspace + '/')
+            colliding = f'log/task_info/_TwoWorkspaceDepsRoot_{probe.make_unique_id()}.pkl'
+            task = _TwoWorkspaceDepsRoot(first_workspace=first + '/', colliding_relative_path=colliding, workspace_directory=workspace + '/')
+            first_dep, second_dep = task.requires()
+            self.assertEqual(first_dep.task_id, second_dep.task_id)
+            second_dep.output().dump('cached')
+
+            with self.assertRaisesRegex(ValueError, 'task_info'):
+                process_task_info(task, TaskDumpConfig(mode=TaskDumpMode.TABLE, output_type=TaskDumpOutputType.DUMP))
+
+            self.assertEqual('cached', second_dep.output().load())
+
+    def test_dump_accepts_dependency_returning_plain_luigi_local_target(self):
+        for mode in (TaskDumpMode.TREE, TaskDumpMode.TABLE):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as workspace:
+                task = _LocalTargetDepRoot(dep_path=os.path.join(workspace, 'dep.txt'), workspace_directory=workspace + '/')
+
+                gokart.build(
+                    task,
+                    reset_register=False,
+                    log_level=logging.CRITICAL,
+                    task_dump_config=TaskDumpConfig(mode=mode, output_type=TaskDumpOutputType.DUMP),
+                )
+
+                dumped_files = [f for _, _, files in os.walk(os.path.join(workspace, 'log', 'task_info')) for f in files]
+                self.assertEqual(1, len(dumped_files))
 
 
 @contextlib.contextmanager
