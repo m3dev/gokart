@@ -69,8 +69,8 @@ from luigi.task_status import DISABLED, DONE, FAILED, PENDING, RUNNING, UNKNOWN
 from gokart.conflict_prevention_lock.lock_config import LOCK_EXTEND_SECONDS
 from gokart.conflict_prevention_lock.run_lock import RunLock, RunLockHeartbeat, make_run_lock
 
-# WHY: these errors moved to gokart.errors; the old import path keeps working.
-from gokart.errors import ChildProcessTaskError
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import ChildProcessTaskError as ChildProcessTaskError  # noqa: PLC0414
 from gokart.in_memory.release_tracker import OutputReleaseTracker
 from gokart.in_memory.repository import InMemoryCacheRepository, InMemoryTargetError, acquire_repository
 from gokart.in_memory.target import InMemoryTarget

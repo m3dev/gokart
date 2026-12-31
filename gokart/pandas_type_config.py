@@ -9,8 +9,8 @@ from luigi.task_register import Register
 
 from gokart._pandas import is_pandas_data_frame
 
-# WHY: these errors moved to gokart.errors; the old import path keeps working.
-from gokart.errors import PandasTypeError
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import PandasTypeError as PandasTypeError  # noqa: PLC0414
 
 if TYPE_CHECKING:
     import pandas as pd

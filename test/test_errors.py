@@ -1,12 +1,14 @@
 import ast
 import importlib
 import pickle
+import typing
 from pathlib import Path
 
 import pytest
 
 import gokart
 import gokart.errors
+from test.util import run_pyright
 
 _ERROR_NAMES = [
     'GokartBuildError',
@@ -78,3 +80,17 @@ def test_child_process_task_error_pickle_round_trip():
     assert isinstance(restored, gokart.errors.ChildProcessTaskError)
     assert (restored.type_name, restored.message, restored.traceback) == ('mod.Foo', 'boom', 'Traceback ...')
     assert str(restored) == 'mod.Foo: boom'
+
+
+def test_gokart_build_error_type_hints_resolve_at_runtime():
+    # Annotations are strings (`from __future__ import annotations`), so every name they use must exist in the module at runtime.
+    hints = typing.get_type_hints(gokart.errors.GokartBuildError.__init__)
+
+    assert 'status' in hints
+
+
+def test_legacy_import_paths_are_explicit_re_exports_for_pyright():
+    # reportPrivateImportUsage flags `from gokart.build import GokartBuildError` when the re-export is implicit; an identity test cannot see that.
+    code = ''.join(f'from {module_name} import {name}\n' for module_name, name in _LEGACY_IMPORT_PATHS)
+
+    assert run_pyright(code) == []

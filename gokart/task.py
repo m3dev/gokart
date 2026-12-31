@@ -29,8 +29,8 @@ from gokart.conflict_prevention_lock.lock_config import (
 )
 from gokart.conflict_prevention_lock.redis_import import import_redis
 
-# WHY: these errors moved to gokart.errors; the old import path keeps working.
-from gokart.errors import EmptyDumpError
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import EmptyDumpError as EmptyDumpError  # noqa: PLC0414
 from gokart.file_processor import FileProcessor, FileProcessorProtocol, make_file_processor
 from gokart.in_memory.target import make_in_memory_target
 from gokart.pandas_type_config import PandasTypeConfigMap

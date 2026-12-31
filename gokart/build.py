@@ -18,8 +18,8 @@ from luigi import scheduler as luigi_scheduler
 from luigi.execution_summary import LuigiRunResult
 from luigi.task import Task
 
-# WHY: these errors moved to gokart.errors; the old import path keeps working.
-from gokart.errors import GokartBuildError
+# WHY: these errors moved to gokart.errors; the `X as X` form is an explicit re-export, so the old import path keeps working for pyright too.
+from gokart.errors import GokartBuildError as GokartBuildError  # noqa: PLC0414
 from gokart.in_memory.repository import in_memory_scope
 from gokart.object_storage import ObjectStorage
 from gokart.pandas_type_config import PandasTypeConfig
