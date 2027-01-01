@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import tempfile
 import uuid
 import zipfile
 from abc import abstractmethod
@@ -80,3 +81,32 @@ class LocalZipClient(ZipClient):
     @property
     def path(self) -> str:
         return self._file_path
+
+
+class ObjectStorageZipClient(ZipClient):
+    """Base of the zip clients on object storage, which archive in the temporary directory and leave the transfer to `_upload`."""
+
+    def __init__(self, file_path: str, temporary_directory: str) -> None:
+        self._file_path = file_path
+        self._temporary_directory = temporary_directory
+
+    @abstractmethod
+    def _upload(self, local_path: str, metadata: dict[str, str] | None) -> None: ...
+
+    def make_archive(self, metadata: dict[str, str] | None = None) -> None:
+        extension = os.path.splitext(self._file_path)[1]
+        if not os.path.exists(self._temporary_directory):
+            # Check path existence since shutil.make_archive() of python 3.10+ does not check it.
+            raise FileNotFoundError(f'Temporary directory {self._temporary_directory} is not found.')
+        # Stage outside the input tree: a base name derived from it can collide with a sibling file, and ends up inside the tree when it has a trailing slash.
+        with self._staging_directory() as staging_directory:
+            archive_path = shutil.make_archive(base_name=os.path.join(staging_directory, 'archive'), format=extension[1:], root_dir=self._temporary_directory)
+            self._upload(archive_path, metadata)
+
+    @property
+    def path(self) -> str:
+        return self._file_path
+
+    def _staging_directory(self) -> tempfile.TemporaryDirectory[str]:
+        # Next to the temporary directory, not in the OS temp dir, so local_temporary_directory decides where large archives go. realpath drops a trailing slash and resolves a symlink to an ancestor, which would put the staging directory inside the archived tree.
+        return tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.realpath(self._temporary_directory)))
