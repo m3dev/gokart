@@ -58,6 +58,13 @@ K = TypeVar('K')
 _DROPPED = object()
 
 
+def _load_input_target(target: Any) -> Any:
+    loader = getattr(target, 'load', None)
+    if not callable(loader):
+        raise TypeError(f'input target must provide a callable load() method, but {type(target).__name__} was passed.')
+    return loader()
+
+
 def _is_empty_data_frame(obj: Any) -> bool:
     if is_pandas_data_frame(obj):
         return obj.empty
@@ -427,7 +434,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
                 return [_load(t) for t in cast(list[Any] | tuple[Any, ...], targets)]
             if isinstance(targets, dict):
                 return {k: _load(t) for k, t in cast(dict[str, Any], targets).items()}
-            return targets.load()
+            return _load_input_target(targets)
 
         return _load(self._get_input_targets(target))
 
@@ -446,7 +453,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
                 for t in cast(dict[str, Any], targets).values():
                     yield from _load(t)
             else:
-                yield targets.load()
+                yield _load_input_target(targets)
 
         return _load(self._get_input_targets(target))
 
