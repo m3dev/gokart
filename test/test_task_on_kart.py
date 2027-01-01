@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import os
 import pathlib
 import pickle
@@ -24,7 +25,7 @@ from luigi.util import inherits
 import gokart
 from gokart.file_processor import XmlFileProcessor
 from gokart.parameter import ListTaskInstanceParameter, TaskInstanceParameter
-from gokart.target import ModelTarget, SingleFileTarget, TargetOnKart
+from gokart.target import ModelTarget, SingleFileTarget, TargetOnKart, make_target
 from gokart.task import EmptyDumpError
 
 
@@ -946,6 +947,74 @@ class LoadTaskListTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'should be in requires method'):
                 load([first, second])
             self.assertEqual(reader.requires_calls, 2)
+
+
+class _GCSMetadataRequiredTask(gokart.TaskOnKart[int]):
+    task_namespace = __name__
+    gcs_bucket: luigi.Parameter[str] = luigi.Parameter()
+
+    def output(self):
+        return make_target(file_path=f'gs://{self.gcs_bucket}/required.pkl')
+
+
+class _GCSMetadataTask(gokart.TaskOnKart[int]):
+    task_namespace = __name__
+    gcs_bucket: luigi.Parameter[str] = luigi.Parameter()
+    case: luigi.Parameter[str] = luigi.Parameter()
+
+    def requires(self) -> Any:
+        required_task = _GCSMetadataRequiredTask(gcs_bucket=self.gcs_bucket)
+        return {
+            'none': None,
+            'all_missing': {'optional': [None, {'inner': None}]},
+            'mixed': {'optional': None, 'required': [None, required_task]},
+            'present': {'required': [required_task]},
+        }[self.case]
+
+    def output(self):
+        return make_target(file_path=f'gs://{self.gcs_bucket}/result.pkl')
+
+
+def _expected_gcs_requirement_metadata(gcs_bucket: str) -> dict[str, Any]:
+    return {
+        'required': [
+            {
+                '__gokart_task_name': _GCSMetadataRequiredTask.get_task_family(),
+                '__gokart_output_path': f'gs://{gcs_bucket}/required.pkl',
+            }
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    ('case', 'expected_metadata'),
+    [
+        pytest.param('none', None, id='none'),
+        pytest.param('all_missing', None, id='all_missing'),
+        pytest.param('mixed', _expected_gcs_requirement_metadata, id='mixed'),
+        pytest.param('present', _expected_gcs_requirement_metadata, id='present'),
+    ],
+)
+def test_dump_gcs_with_optional_requirements(gcs_bucket, case, expected_metadata):
+    from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
+
+    task = _GCSMetadataTask(gcs_bucket=gcs_bucket, case=case)
+
+    if expected_metadata is not None:
+        _GCSMetadataRequiredTask(gcs_bucket=gcs_bucket).dump(1)
+
+    task.dump(42)
+
+    assert task.output().load() == 42
+
+    blob = storage.Client().bucket(gcs_bucket).get_blob('result.pkl')
+    assert blob is not None
+    metadata = blob.metadata or {}
+
+    if expected_metadata is None:
+        assert '__required_task_outputs' not in metadata
+    else:
+        assert json.loads(metadata['__required_task_outputs']) == expected_metadata(gcs_bucket)
 
 
 if __name__ == '__main__':
