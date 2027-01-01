@@ -257,6 +257,38 @@ In the case that a task has 2 or more output, it is possible to specify output t
 
 Please refer to :func:`~gokart.task.TaskOnKart.dump`.
 
+Validating outputs before writing
+---------------------------------
+Define a validator in a shared module such as ``validators.py``.
+Import it in each process before starting its worker or calling ``gokart.build()``.
+Registration is process-local, so a separately started worker cannot rely on its parent's imports.
+
+.. code-block:: python
+
+    from typing import Any
+
+    import gokart
+
+    @gokart.before_dump()
+    def check_all(task: gokart.TaskOnKart[Any], value: object) -> None:
+        if value is None:
+            raise ValueError('Missing output')
+
+    @gokart.before_dump(namespace='sales')
+    def check_sales(task: gokart.TaskOnKart[Any], value: object) -> None:
+        if isinstance(value, int) and value < 0:
+            raise ValueError('Negative sales count')
+
+Omit ``namespace`` to register a global ``gokart.DumpValidator`` for all tasks.
+An explicit namespace matches exactly. Use ``namespace=None`` or ``namespace=''`` for unnamed tasks only.
+You can register one global validator and one per namespace.
+Only ``TaskOnKart.dump()`` runs these validators. Calling ``target.dump()`` directly bypasses them.
+After the built-in checks, ``TaskOnKart.dump()`` runs the global validator and then the matching
+namespace validator for each value, regardless of registration order.
+Raising an exception prevents all writes in that call, including for a dictionary of targets.
+Supplementary logs skip these validators. If you override ``dump()``, pass the same target
+object to ``super().dump()`` so gokart can recognize log writes.
+
 
 Advanced Features
 ---------------------
