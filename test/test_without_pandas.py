@@ -42,7 +42,7 @@ def test_pandas_and_pyarrow_are_installed_only_with_the_pandas_extra() -> None:
 
     assert {'pandas', 'pyarrow'}.isdisjoint(required)
     assert {'pandas', 'pyarrow'} <= from_pandas_extra
-    assert 'numpy' in required
+    assert {'numpy', 'psutil'} <= required
 
 
 def test_import_gokart_does_not_import_pandas() -> None:

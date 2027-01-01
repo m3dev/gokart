@@ -1,6 +1,8 @@
+import contextlib
 import os
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -10,6 +12,7 @@ from unittest.mock import Mock, patch
 import fakeredis
 import luigi
 import luigi.worker
+import psutil
 import pytest
 from luigi import scheduler
 from redis.lock import Lock
@@ -254,7 +257,79 @@ class _StalledYield(gokart.TaskOnKart[str]):
         yield _NoOutput()
 
 
+class _ForkingTask(_RunLockTask):
+    def _run(self):
+        if os.fork() == 0:
+            Path('grandchild').write_text(str(os.getpid()))
+            time.sleep(5)
+            os._exit(0)
+        time.sleep(5)
+
+
+class _WaitForPeer(_RunLockTask):
+    def _run(self):
+        if self.random_id == 'locked':
+            Path('ready').touch()
+            return
+        deadline = time.monotonic() + 2
+        while not Path('ready').exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+
 class TestWorkerRunLock:
+    def test_native_retries_lock_while_peer_runs(self, redis_server: fakeredis.FakeServer) -> None:
+        locked = _WaitForPeer(random_id='locked', should_lock_run=True, fixed_priority=1.0)
+        peer = _WaitForPeer(random_id='peer')
+        external = _hold_run_lock(redis_server, locked)
+        with Worker(scheduler=NativeScheduler(), worker_processes=2, config=_fast_retry_config()) as worker:
+            assert worker.add(locked)
+            assert worker.add(peer)
+            assert worker._get_work().task_id == locked.task_id
+            worker._run_task(locked.task_id)
+            assert worker._run_lock_waiters
+            external.release()
+            assert worker.run()
+
+    @pytest.mark.parametrize(('denied', 'persistent'), [(None, False), (PermissionError, False), (PermissionError, True), (psutil.AccessDenied, True)])
+    def test_native_interrupt(self, redis_server: fakeredis.FakeServer, monkeypatch: pytest.MonkeyPatch, denied, persistent: bool) -> None:
+        task = _ForkingTask(random_id=uuid.uuid4().hex, should_lock_run=True)
+        client = fakeredis.FakeRedis(server=redis_server)
+        pid = child = None
+        with pytest.raises(KeyboardInterrupt), Worker(scheduler=NativeScheduler(), worker_processes=2) as worker:
+            assert worker.add(task)
+            worker._run_task(task.task_id)
+            pid = worker._running_tasks[task.task_id].pid
+            deadline = time.monotonic() + 3
+            while not Path('grandchild').exists() or not Path('grandchild').read_text():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            child = psutil.Process(int(Path('grandchild').read_text()))
+            assert client.exists(_run_lock_key(task))
+            if denied is not None:
+                killpg = os.killpg
+                probes = 0
+
+                def signal_group(group: int, sig: int) -> None:
+                    nonlocal probes
+                    if not sig:
+                        probes += 1
+                        if persistent or probes == 1:
+                            raise denied()
+                    killpg(group, sig)
+
+                monkeypatch.setattr(os, 'killpg', signal_group)
+            raise KeyboardInterrupt
+        assert pid is not None and child is not None
+        with pytest.raises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+        deadline = time.monotonic() + 3
+        with contextlib.suppress(psutil.NoSuchProcess):
+            while child.status() != psutil.STATUS_ZOMBIE:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        assert bool(client.exists(_run_lock_key(task))) == persistent
+
     @pytest.fixture(autouse=True)
     def _redis_lock_url(self, lock_config: Callable[..., None]) -> None:
         lock_config(url='redis://0.0.0.0:12345', timeout='180')

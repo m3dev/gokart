@@ -192,15 +192,18 @@ def process_task_info(task: TaskOnKart[Any], task_dump_config: TaskDumpConfig = 
             raise ValueError(f'Unsupported TaskDumpConfig: {task_dump_config}')
 
 
-def _validate_native_options(env_params: dict[str, Any]) -> None:
+def _validate_native_options(env_params: dict[str, Any]) -> int:
     unsupported = env_params.keys() - {'workers', 'assistant', 'parallel_scheduling', 'parallel_scheduling_processes'}
     if unsupported:
         raise ValueError(f'Unsupported native scheduler options: {sorted(unsupported)}')
     core = cast(Any, luigi).interface.core(**env_params)
-    if core.workers != 1 or core.assistant or core.parallel_scheduling or core.parallel_scheduling_processes:
-        raise ValueError('The native scheduler requires one local worker without parallel scheduling')
+    if not isinstance(core.workers, int) or core.workers < 1 or (core.workers > 1 and 'workers' not in env_params):
+        raise ValueError('The native scheduler requires a positive worker count and explicit workers for parallel execution')
+    if core.assistant or core.parallel_scheduling or core.parallel_scheduling_processes:
+        raise ValueError('The native scheduler does not support assistants or parallel scheduling')
     if core.scheduler_url or core.scheduler_host != 'localhost' or core.scheduler_port != 8082:
         raise ValueError('The native scheduler does not support a remote scheduler')
+    return core.workers
 
 
 def _warn_incremental_deprecation() -> None:
@@ -252,6 +255,7 @@ def build(
     Sharing the most of its parameters with luigi.build (see https://luigi.readthedocs.io/en/stable/api/luigi.html?highlight=build#luigi.build)
 
     Use ``scheduler="native"`` to run one local gokart worker with in-process task state and direct yields.
+    With ``workers > 1``, native execution requires a static graph and outputs shared across processes.
     ``scheduler="incremental"`` is deprecated and scheduled for removal in v3.0.0. Use ``"native"`` where supported.
     Use ``reset_register=False`` to keep yielded task classes registered for Luigi's task loader.
     Tasks restart after incomplete yields. Repeating the same incomplete dependencies at the same yield
@@ -261,8 +265,7 @@ def build(
     """
     if scheduler == 'incremental':
         _warn_incremental_deprecation()
-    if scheduler == 'native':
-        _validate_native_options(env_params)
+    workers = _validate_native_options(env_params) if scheduler == 'native' else 1
     if reset_register:
         _reset_register()
     # WHY: in-memory outputs live only for this build, so a second build never sees the previous build's results.
@@ -291,7 +294,7 @@ def build(
         try:
             if scheduler == 'native':
                 local = NativeScheduler()
-                with Worker(scheduler=local, worker_processes=1) as worker:
+                with Worker(scheduler=local, worker_processes=workers, on_child_process_failure=when_child_process_failure) as worker:
                     worker.add(task)
                     worker.run()
                 status = local.result(task.task_id)
