@@ -1,6 +1,7 @@
 import os
 import shutil
 import unittest
+import zipfile
 from unittest import mock
 
 import boto3
@@ -184,3 +185,27 @@ class TestS3ZipClient(unittest.TestCase):
 
         self.assertEqual(staged_parents, [parent])
         self.assertEqual(os.listdir(parent), ['out'])
+
+    @mock_aws
+    def test_make_archive_does_not_archive_the_staging_directory_when_temporary_directory_links_to_its_parent(self):
+        conn = boto3.resource('s3', region_name='us-east-1')
+        conn.create_bucket(Bucket='test')
+        base = os.path.join(self.temporary_directory, 'base')
+        os.makedirs(base)
+        with open(os.path.join(base, 'weights.txt'), 'w') as f:
+            f.write('w')
+        link = os.path.join(base, 'link')
+        os.symlink('.', link)
+        zip_client = S3ZipClient(file_path='s3://test/test.zip', temporary_directory=link)
+        archived_names = []
+        original_put = zip_client._client.put
+
+        def spy_put(local_path, dest_path):
+            with zipfile.ZipFile(local_path) as archive:
+                archived_names.extend(archive.namelist())
+            original_put(local_path, dest_path)
+
+        with mock.patch.object(zip_client._client, 'put', side_effect=spy_put):
+            zip_client.make_archive()
+
+        self.assertEqual(sorted(archived_names), ['link/', 'weights.txt'])

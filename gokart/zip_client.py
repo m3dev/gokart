@@ -108,5 +108,5 @@ class ObjectStorageZipClient(ZipClient):
         return self._file_path
 
     def _staging_directory(self) -> tempfile.TemporaryDirectory[str]:
-        # Next to the temporary directory, not in the OS temp dir, so local_temporary_directory decides where large archives go. abspath drops a trailing slash.
-        return tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(self._temporary_directory)))
+        # Next to the temporary directory, not in the OS temp dir, so local_temporary_directory decides where large archives go. realpath drops a trailing slash and resolves a symlink to an ancestor, which would put the staging directory inside the archived tree.
+        return tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.realpath(self._temporary_directory)))
