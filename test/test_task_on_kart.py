@@ -949,54 +949,72 @@ class LoadTaskListTest(unittest.TestCase):
             self.assertEqual(reader.requires_calls, 2)
 
 
-@pytest.mark.parametrize('case', ['none', 'all_missing', 'mixed', 'present'])
-def test_dump_gcs_with_optional_requirements(gcs_bucket, case):
-    from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
+class _GCSMetadataRequiredTask(gokart.TaskOnKart[int]):
+    task_namespace = __name__
+    gcs_bucket: luigi.Parameter[str] = luigi.Parameter()
 
-    task = _DummyTask()
-    required_task = _DummyTaskA()
+    def output(self):
+        return make_target(file_path=f'gs://{self.gcs_bucket}/required.pkl')
 
-    required_path = f'gs://{gcs_bucket}/required.pkl'
-    required_target = make_target(file_path=required_path)
-    required_task.output = Mock(return_value=required_target)
 
-    requirements: Any = None
-    expected = None
+class _GCSMetadataTask(gokart.TaskOnKart[int]):
+    task_namespace = __name__
+    gcs_bucket: luigi.Parameter[str] = luigi.Parameter()
+    case: luigi.Parameter[str] = luigi.Parameter()
 
-    dependency = {
-        '__gokart_task_name': required_task.get_task_family(),
-        '__gokart_output_path': required_path,
+    def requires(self) -> Any:
+        required_task = _GCSMetadataRequiredTask(gcs_bucket=self.gcs_bucket)
+        return {
+            'none': None,
+            'all_missing': {'optional': [None, {'inner': None}]},
+            'mixed': {'optional': None, 'required': [None, required_task]},
+            'present': {'required': [required_task]},
+        }[self.case]
+
+    def output(self):
+        return make_target(file_path=f'gs://{self.gcs_bucket}/result.pkl')
+
+
+def _expected_gcs_requirement_metadata(gcs_bucket: str) -> dict[str, Any]:
+    return {
+        'required': [
+            {
+                '__gokart_task_name': _GCSMetadataRequiredTask.get_task_family(),
+                '__gokart_output_path': f'gs://{gcs_bucket}/required.pkl',
+            }
+        ]
     }
 
-    if case == 'all_missing':
-        requirements = {'optional': [None, {'inner': None}]}
-    elif case == 'mixed':
-        requirements = {'optional': None, 'required': [None, required_task]}
-        expected = {'required': [dependency]}
-    elif case == 'present':
-        requirements = {'required': [required_task]}
-        expected = {'required': [dependency]}
 
-    if expected is not None:
-        required_target.dump(1)
+@pytest.mark.parametrize(
+    ('case', 'expected_metadata'),
+    [
+        pytest.param('none', None, id='none'),
+        pytest.param('all_missing', None, id='all_missing'),
+        pytest.param('mixed', _expected_gcs_requirement_metadata, id='mixed'),
+        pytest.param('present', _expected_gcs_requirement_metadata, id='present'),
+    ],
+)
+def test_dump_gcs_with_optional_requirements(gcs_bucket, case, expected_metadata):
+    from google.cloud import storage  # pyright: ignore[reportMissingTypeStubs]
 
-    task.requires = Mock(return_value=requirements)
+    task = _GCSMetadataTask(gcs_bucket=gcs_bucket, case=case)
 
-    target = make_target(file_path=f'gs://{gcs_bucket}/result.pkl')
-    task.output = Mock(return_value=target)
+    if expected_metadata is not None:
+        _GCSMetadataRequiredTask(gcs_bucket=gcs_bucket).dump(1)
 
     task.dump(42)
 
-    assert target.load() == 42
+    assert task.output().load() == 42
 
     blob = storage.Client().bucket(gcs_bucket).get_blob('result.pkl')
     assert blob is not None
     metadata = blob.metadata or {}
 
-    if expected is None:
+    if expected_metadata is None:
         assert '__required_task_outputs' not in metadata
     else:
-        assert json.loads(metadata['__required_task_outputs']) == expected
+        assert json.loads(metadata['__required_task_outputs']) == expected_metadata(gcs_bucket)
 
 
 if __name__ == '__main__':
