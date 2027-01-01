@@ -38,9 +38,14 @@ class PandasTypeConfig(luigi.Config):
         if column_name not in df.columns:
             return
 
-        if not all(isinstance(x, column_type) for x in df[column_name]):
-            not_match = next(filter(lambda x: not isinstance(x, column_type), df[column_name]))
-            raise PandasTypeError(f'expected type is "{column_type}", but "{type(not_match)}" is passed in column "{column_name}".')
+        matching = df.columns == column_name
+        # Preserve partial-label selection for MultiIndex columns.
+        columns = df.loc[:, matching] if matching.any() else df.loc[:, [column_name]]
+        for index in range(columns.shape[1]):
+            column = columns.iloc[:, index]
+            for value in column:
+                if not isinstance(value, column_type):
+                    raise PandasTypeError(f'expected type is "{column_type}", but "{type(value)}" is passed in column "{column_name}".')
 
 
 class PandasTypeConfigMap(luigi.Config):
