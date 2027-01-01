@@ -68,3 +68,35 @@ class TestPandasTypeConfig(TestCase):
             columns=['str_column', 'str_column'],
         )
         _DummyPandasTypeConfig().check(df)
+
+    def test_duplicate_mixed_dtypes(self):
+        df = pd.concat(
+            [
+                pd.Series([1, 2], dtype='int64', name='int_column'),
+                pd.Series([3, 4], dtype=object, name='int_column'),
+            ],
+            axis=1,
+        )
+
+        _DummyPandasTypeConfig().check(df)
+
+        df.iloc[1, 1] = 'invalid'
+
+        with self.assertRaisesRegex(PandasTypeError, "<class 'str'>"):
+            _DummyPandasTypeConfig().check(df)
+
+    def test_multiindex_columns_preserve_partial_label_validation(self):
+        df = pd.DataFrame(
+            [[1, 2]],
+            columns=pd.MultiIndex.from_tuples([('int_column', 'first'), ('int_column', 'second')]),
+        )
+
+        _DummyPandasTypeConfig().check(df)
+
+        invalid = pd.DataFrame(
+            [[1, 'invalid']],
+            columns=df.columns,
+        )
+
+        with self.assertRaisesRegex(PandasTypeError, "<class 'str'>"):
+            _DummyPandasTypeConfig().check(invalid)

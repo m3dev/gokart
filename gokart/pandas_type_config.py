@@ -38,8 +38,11 @@ class PandasTypeConfig(luigi.Config):
         if column_name not in df.columns:
             return
 
-        # Selecting a single label can return a DataFrame when columns have duplicate names.
-        for _, column in df[[column_name]].items():  # noqa: PERF102 - DataFrame.values is not a method.
+        matching = df.columns == column_name
+        # Preserve partial-label selection for MultiIndex columns.
+        columns = df.loc[:, matching] if matching.any() else df.loc[:, [column_name]]
+        for index in range(columns.shape[1]):
+            column = columns.iloc[:, index]
             for value in column:
                 if not isinstance(value, column_type):
                     raise PandasTypeError(f'expected type is "{column_type}", but "{type(value)}" is passed in column "{column_name}".')
