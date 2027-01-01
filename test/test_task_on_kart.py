@@ -956,18 +956,34 @@ class _PlainLoadSource(luigi.ExternalTask):
         return [luigi.LocalTarget(str(self.file_path))]
 
 
+class _PlainRunnableLoadSource(luigi.Task):
+    task_namespace = __name__
+    file_path: luigi.Parameter[str] = luigi.Parameter()
+
+    def output(self):
+        return [luigi.LocalTarget(str(self.file_path))]
+
+    def run(self):
+        pathlib.Path(str(self.file_path)).write_text('plain', encoding='utf-8')
+
+
 @pytest.mark.parametrize('api', ['load', 'load_generator'])
-def test_load_with_mixed_luigi_dependencies(tmp_path, api):
+@pytest.mark.parametrize('plain_task_class', [_PlainLoadSource, _PlainRunnableLoadSource], ids=['external', 'regular'])
+def test_load_with_mixed_luigi_dependencies(tmp_path, api, plain_task_class):
     selected = _LoadSource(value=1, workspace_directory=str(tmp_path))
     unrelated = _LoadSource(value=2, workspace_directory=str(tmp_path))
     selected.dump(1)
 
-    external_path = tmp_path / 'external.txt'
-    external_path.write_text('external', encoding='utf-8')
-    external = _PlainLoadSource(file_path=str(external_path))
+    plain_path = tmp_path / 'plain.txt'
+    plain_task = plain_task_class(file_path=str(plain_path))
+
+    if isinstance(plain_task, _PlainRunnableLoadSource):
+        plain_task.run()
+    else:
+        plain_path.write_text('external', encoding='utf-8')
 
     reader = _DummyTask()
-    reader.requires = Mock(return_value={'external': external, 'sources': [selected]})
+    reader.requires = Mock(return_value={'plain': plain_task, 'sources': [selected]})
 
     load = getattr(reader, api)
 

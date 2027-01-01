@@ -223,6 +223,11 @@ As an alternative, the `load` method loads individual task input by passing an i
         data_b = self.load(TaskB())
 
 
+.. note::
+    Plain ``luigi.Task`` dependencies may coexist with ``TaskOnKart`` dependencies in ``requires()``.
+    However, ordinary Luigi targets cannot be loaded through ``load()`` or ``load_generator()``.
+    Select a dependency that provides a ``TargetOnKart`` output explicitly.
+
 We can also omit the :func:`~gokart.task.TaskOnKart.requires` and write the task used by :func:`~gokart.parameter.TaskInstanceParameter`.
 Also please refer to :func:`~gokart.task.TaskOnKart.load`, :doc:`task_parameters`, and described later Advanced Features section.
 

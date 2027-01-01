@@ -588,6 +588,7 @@ class TaskOnKart(luigi.Task, Generic[T]):
             if isinstance(target, TaskOnKart):
                 if required_ids is None:
                     requirements = cast(FlattenableItems[luigi.Task], self.requires())
+                    # WHY: plain Luigi tasks do not provide make_unique_id().
                     required_ids = {task.make_unique_id() for task in flatten(requirements) if isinstance(task, TaskOnKart)}
                 if target.make_unique_id() not in required_ids:
                     raise ValueError(f'{target} should be in requires method')
